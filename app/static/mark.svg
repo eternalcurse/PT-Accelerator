@@ -1,4 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" fill="none">
-  <rect width="44" height="44" rx="13" fill="#38e5bd"/>
-  <path d="M10 29 20.5 11H27L16.5 29zm10 0L30.5 11H34l-7.4 13H34l-15 10 3-5z" fill="#0e2d33"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="jade" x1=".1" y1="0" x2=".85" y2="1">
+      <stop stop-color="#5bffe0"/><stop offset="1" stop-color="#20dbac"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="46" height="46" rx="13.5" fill="#0c2130"/>
+  <path d="M7 33 20 11h6L13 33zm10 0 13-22h9L28 24h11L18 39l6-10h-4l-2 4z" fill="url(#jade)"/>
 </svg>

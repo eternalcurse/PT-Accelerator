@@ -6,7 +6,11 @@
 
 ![PT-Accelerator 管理台，截图使用演示数据](docs/images/overview.png)
 
-[查看手机上的订阅管理页面](docs/images/mobile-sources.png) · 截图中的域名、地址、测速和任务记录均为演示数据。
+[深色模式](docs/images/dark.png) · [手机概览](docs/images/mobile-overview.png) · [手机订阅管理](docs/images/mobile-sources.png) · [登录页](docs/images/login.png)
+
+截图使用演示数据。首次打开管理台时，配色跟随系统。右上角可切换明暗，浏览器会记住选择。
+
+在概览里可以查看下次执行时间、复制优选 IP，或展开最近任务查看详情。点击需要检查的订阅提示会直接进入“需关注”列表。Hosts 文件和系统日志支持逐行搜索，筛选后只复制匹配的行。
 
 ## 从原版 1.x 升级
 

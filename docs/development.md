@@ -24,7 +24,7 @@ docker compose config --quiet
 docker compose -f compose.preview.yml config --quiet
 ```
 
-原版配置样例取自 1.0、1.1、1.2 版本库中的默认配置。测试使用独立临时目录、合成的 Tracker 和模拟的外部服务。浏览器测试会单独启动一个仅监听本机的 Web 服务，并验证桌面、手机页面及网络资源来源。可选择在单独目录安装 Playwright 并指定本机浏览器。
+原版配置样例取自 1.0、1.1、1.2 版本库中的默认配置。测试使用独立临时目录、合成的 Tracker 和模拟的外部服务。浏览器测试会单独启动一个仅监听本机的 Web 服务，覆盖登录、明暗切换、订阅筛选、Hosts 搜索与复制、暂停和恢复写入、键盘操作及不同页面宽度。复制测试在浏览器上下文中截取文本，不写系统剪贴板。可在单独目录安装 Playwright 并指定本机浏览器。
 
 ```sh
 npm install --prefix .venv/ui --ignore-scripts --no-audit --no-fund playwright@1.62.1
@@ -32,6 +32,8 @@ export NODE_PATH="$PWD/.venv/ui/node_modules"
 export CHROME_PATH="$(command -v google-chrome)"
 node tests/ui_smoke.cjs
 ```
+
+浏览器截图默认保存在 `test-results/`。界面资源直接由应用提供，新增本地资源时请同步检查 `.dockerignore`、`tests/smoke_image.py` 和离线镜像内容。界面测试会检查所有请求都发往本机测试服务。
 
 用 Docker 在指定架构上验证启动、登录、1.2 迁移、恢复和重启。脚本只将临时文件挂载到容器的 `/etc/hosts`，以 `--network none` 断开外部网络。成功路径使用容器自身的回环端口读取真实 CFST CSV，随后用一个样例 IP 验证解析器。另有离线路径验证固定记录在测速未获取结果时仍然保留。
 

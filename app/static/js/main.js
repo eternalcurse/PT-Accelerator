@@ -1,5 +1,14 @@
-import { $, api, confirmAction, pages, state, toast } from "./ui.js";
-import { filterRows, header, progress, render, shell } from "./views.js";
+import { $, api, button, confirmAction, empty, pages, state, toast } from "./ui.js";
+import {
+  copyContents,
+  filterContents,
+  filterRows,
+  header,
+  progress,
+  render,
+  scheduleLabel,
+  shell,
+} from "./views.js";
 import {
   clientDialog,
   customDialog,
@@ -13,6 +22,7 @@ import {
 
 let generation = 0;
 let watching = false;
+let timer;
 const isBusy = (s) => s.scheduler.active || s.scheduler.pending.length;
 const lastTask = (s) => Object.values(s.scheduler.history).sort((a, b) => b.finished - a.finished)[0];
 
@@ -41,6 +51,7 @@ async function job(id) {
   }
   state.run = current;
   header();
+  watch();
 }
 async function poll() {
   if (!state.run || watching || document.hidden) return;
@@ -55,12 +66,13 @@ async function poll() {
     state.run = next;
     if (completed) toast(latest.message, latest.status !== "success");
     if ((end || completed) && !["settings", "account"].includes(state.page)) {
-      const search = $("#search");
-      const focus = search === document.activeElement && search.selectionStart;
+      const search = $("#search, #source-search, #file-search");
+      const focus = search && search === document.activeElement ? search.selectionStart : null;
       await load();
-      if (focus !== false && $("#search")) {
-        $("#search").focus();
-        $("#search").setSelectionRange(focus, focus);
+      const nextSearch = $("#search, #source-search, #file-search");
+      if (focus !== null && nextSearch) {
+        nextSearch.focus();
+        nextSearch.setSelectionRange(focus, focus);
       }
     } else progress();
   } catch {
@@ -70,7 +82,8 @@ async function poll() {
   }
 }
 function watch() {
-  setTimeout(
+  clearTimeout(timer);
+  timer = setTimeout(
     async () => {
       await poll();
       watch();
@@ -80,19 +93,32 @@ function watch() {
 }
 
 function nav(open) {
+  const closing = document.body.classList.contains("nav-open") && !open;
   document.body.classList.toggle("nav-open", open);
+  $(".workspace").inert = open;
+  $("#sidebar").inert = !open && matchMedia("(max-width: 900px)").matches;
+  if (open) $("#drawer-close").focus();
+  else if (closing) $("#menu").focus();
   $("#scrim").hidden = !open;
   $("#menu").setAttribute("aria-expanded", String(open));
 }
 async function navigate() {
   nav(false);
+  $("#profile").open = false;
   const key = location.hash.slice(1);
   state.page = Object.hasOwn(pages, key) ? key : "overview";
   window.scrollTo(0, 0);
   try {
     await load();
   } catch (err) {
-    toast(err.message, true);
+    if (state.run) return toast(err.message, true);
+    $("#view").setAttribute("aria-busy", "false");
+    $("#view").innerHTML = empty(
+      "warning",
+      "暂时无法读取配置",
+      err.message,
+      button("重新加载", "refresh", "refresh", "primary"),
+    );
   }
 }
 
@@ -101,23 +127,38 @@ async function act(action, id) {
   if (action === "close-nav") return nav(false);
   if (action === "cancel") return $("#modal").close();
   if (action === "refresh") return load();
+  if (action === "source-filter") {
+    state.sourceFilter = id;
+    filterRows();
+    return;
+  }
   if (action === "logout") {
     await api("logout", "POST");
     location.replace("/login");
     return;
   }
-  if (action === "copy") {
-    const text = $("#contents").textContent;
-    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
-    else {
-      const range = document.createRange();
-      range.selectNodeContents($("#contents"));
-      window.getSelection().removeAllRanges();
-      window.getSelection().addRange(range);
-      if (!document.execCommand("copy")) throw new Error("已选中文本，请手动复制");
-      window.getSelection().removeAllRanges();
+  if (action === "copy" || action === "copy-ip") {
+    const content = action === "copy-ip" ? id : copyContents();
+    if (!content) return toast("没有可复制的内容");
+    try {
+      if (!navigator.clipboard || !window.isSecureContext) throw Error();
+      await navigator.clipboard.writeText(content);
+    } catch {
+      const tmp = document.createElement("textarea");
+      tmp.value = content;
+      tmp.className = "sr-only";
+      tmp.readOnly = true;
+      document.body.append(tmp);
+      let ok = false;
+      try {
+        tmp.select();
+        ok = document.execCommand("copy");
+      } finally {
+        tmp.remove();
+      }
+      if (!ok) throw new Error("当前浏览器不支持一键复制，请手动选择内容");
     }
-    return toast("已复制");
+    return toast(action === "copy-ip" ? "IP 地址已复制" : "已复制");
   }
   if (action === "run") return job(id);
   const cfg = state.cfg;
@@ -204,7 +245,17 @@ async function act(action, id) {
 
 document.addEventListener("click", async (event) => {
   const target = event.target.closest("[data-action]");
+  if (event.target.closest(".skip")) {
+    event.preventDefault();
+    $("#content").focus();
+    return;
+  }
+  if (!event.target.closest("#profile summary")) $("#profile").open = false;
   if (event.target.closest("#nav a,.brand")) nav(false);
+  if (event.target.closest('a[href="#sources"]') && state.page !== "sources") {
+    state.sourceFilter = event.target.closest("[data-attention]") ? "attention" : "all";
+    state.sourceQuery = "";
+  }
   if (!target || target.dataset.action === "test-draft") return;
   const { action, id } = target.dataset;
   target.disabled = true;
@@ -214,7 +265,7 @@ document.addEventListener("click", async (event) => {
   } catch (err) {
     toast(err.message, true);
   } finally {
-    target.disabled = false;
+    target.disabled = target.classList.contains("running");
     target.removeAttribute("aria-busy");
   }
 });
@@ -234,9 +285,18 @@ document.addEventListener("submit", async (e) => {
   }
 });
 document.addEventListener("input", (e) => {
+  if (e.target.matches('[list="cron-options"]')) {
+    $("small", e.target.closest(".plan")).textContent = scheduleLabel(e.target.value);
+  }
   if (e.target.id === "search") {
     state.search = e.target.value;
     filterRows();
+  } else if (e.target.id === "source-search") {
+    state.sourceQuery = e.target.value;
+    filterRows();
+  } else if (e.target.id === "file-search") {
+    state[state.page === "logs" ? "logQuery" : "hostQuery"] = e.target.value;
+    filterContents();
   }
 });
 document.addEventListener("change", (e) => {
@@ -246,8 +306,15 @@ document.addEventListener("change", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") nav(false);
+  if (e.key === "Escape") {
+    if ($("#profile").open) {
+      $("#profile").open = false;
+      $("#identity").focus();
+    }
+    nav(false);
+  }
 });
+matchMedia("(max-width: 900px)").addEventListener?.("change", () => nav(false));
 window.addEventListener("hashchange", navigate);
 document.addEventListener("visibilitychange", poll);
 shell();

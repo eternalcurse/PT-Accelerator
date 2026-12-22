@@ -76,12 +76,35 @@ const ready = new Promise((resolve, reject) => {
         return !s.scheduler.active && !s.scheduler.pending.length;
       });
     };
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    // Capture copies inside this disposable context, never touch the desktop clipboard.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value) => {
+            window.copiedText = value;
+          },
+        },
+      });
+    });
     await page.goto(url);
     await page.waitForSelector("#login");
     await shot("login");
+    const theme = page.locator("[data-theme-switch]");
+    const currentTheme = () => page.locator("html").getAttribute("data-theme");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForSelector('html[data-theme="dark"]');
+    await theme.click();
+    assert.equal(await currentTheme(), "light");
+    await page.locator("#password-toggle").click();
+    assert.equal(await page.locator("#login-password").getAttribute("type"), "text");
+    await page.locator("#password-toggle").click();
+    assert.equal(await page.locator("#login-password").getAttribute("type"), "password");
     await input("password", password);
-    await page.locator("#login button").click();
+    await page.locator("#login button[type=submit]").click();
     await page.waitForSelector(".stats");
+    assert.equal(await currentTheme(), "light");
+    assert.match(await page.locator("#activity").innerText(), /准备就绪/);
     await shot("fresh");
     await navigate("clients");
     await click("client-edit");
@@ -102,6 +125,11 @@ const ready = new Promise((resolve, reject) => {
       await page.locator("#search").fill("");
     }
     await navigate("settings");
+    const schedule = page.locator('[name="auto_import_cron"]');
+    const originalPlan = await schedule.inputValue();
+    await schedule.fill("0 6 * * *");
+    assert.match(await page.locator(".plan small").last().textContent(), /06:00/);
+    await schedule.fill(originalPlan);
     await page.locator('[name="ipv6"]').check();
     await input("additional_args", "-n 50 -tl 250");
     await page.locator("#settings-form button[type=submit]").click();
@@ -121,11 +149,21 @@ const ready = new Promise((resolve, reject) => {
     await page.getByText("自建订阅").waitFor();
     await idle();
     await click("source-test");
-    await page.getByText(/验证通过/).waitFor();
+    await page.locator("#toast").filter({ hasText: "验证通过" }).waitFor();
     await page.waitForSelector("#toast", { state: "hidden", timeout: 15000 });
     await page.reload();
     await page.getByText("自建订阅").waitFor();
     await shot("sources");
+    const sourceRows = page.locator("#source-list tbody tr");
+    const count = await sourceRows.count();
+    const search = page.locator("#source-search");
+    await search.fill("EXAMPLE.ORG/backup");
+    assert.equal(await sourceRows.count(), 1);
+    await search.fill("");
+    await page.locator(".filters [data-id=attention]").click();
+    assert.equal(await sourceRows.count(), 0);
+    await page.locator(".filters [data-id=all]").click();
+    assert.equal(await sourceRows.count(), count);
     await navigate("hosts");
     await click("custom");
     await input("rows", "192.168.1.9  my.home");
@@ -133,9 +171,19 @@ const ready = new Promise((resolve, reject) => {
     await idle();
     await page.reload();
     await page.getByText(/my\.home/).waitFor();
+    const file = page.locator("#file-search");
+    await file.fill("MY.HOME");
+    assert.equal(await page.locator(".code-line").count(), 1);
+    await click("copy");
+    const copied = await page.evaluate(() => window.copiedText);
+    assert.match(copied, /192\.168\.1\.9\s+my\.home/);
+    assert(!copied.includes("nas.example"));
+    await file.fill("no-match.example");
+    assert(await page.locator("#file-empty").isVisible());
+    await file.fill("");
     await click("pause");
     await submit();
-    await page.getByText(/写入已暂停/).waitFor();
+    await page.locator("#alerts").filter({ hasText: "已暂停写入" }).waitFor();
     await page.getByText(/192\.168\.1\.1 nas\.example/).waitFor();
     assert(!(await page.locator("#contents").textContent()).includes("my.home"));
     await click("resume");
@@ -149,6 +197,32 @@ const ready = new Promise((resolve, reject) => {
     await page.reload();
     await page.getByText("104.16.210.29").first().waitFor();
     await shot("overview");
+    await theme.click();
+    await page.reload();
+    await page.waitForSelector(".history");
+    assert.equal(await currentTheme(), "dark");
+    await shot("dark");
+    await page.locator(".task-row summary").first().click();
+    assert(await page.locator(".task-row[open] p").first().isVisible());
+    await page.locator(".task-row summary").first().click();
+    await theme.click();
+    await page.locator(".ip-row [data-action=copy-ip]").first().click();
+    assert.equal(await page.evaluate(() => window.copiedText), "104.16.210.29");
+    await page.waitForSelector("#toast", { state: "hidden" });
+    // A cached subscription should lead directly to the relevant filter.
+    await page.route("**/api/status", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      Object.values(data.sources)[0].status = "cached";
+      await route.fulfill({ response, json: data });
+    });
+    await page.reload();
+    await page.locator("[data-attention]").click();
+    await page.waitForSelector("#source-list tbody tr");
+    assert.equal(await sourceRows.count(), 1);
+    assert.match(await sourceRows.innerText(), /使用缓存/);
+    await page.unroute("**/api/status");
+    await navigate("overview");
     await page.setViewportSize({ width: 390, height: 844 });
     for (const key of [
       "overview",
@@ -174,11 +248,35 @@ const ready = new Promise((resolve, reject) => {
         ),
         key + " table scroll",
       );
+      for (const width of [320, 390, 768, 850, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert(
+          await page.evaluate(
+            () =>
+              document.documentElement.scrollWidth <= innerWidth + 1 &&
+              [
+                ...document.querySelectorAll(
+                  ".panel,.topbar,.table-wrap,.toolbar,#contents,.actions,tbody tr,.metric",
+                ),
+              ].every((el) => el.scrollWidth <= el.clientWidth + 1),
+          ),
+          key + " overflow at " + width,
+        );
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
       await shot("mobile-" + key);
     }
     await click("menu");
+    assert(await page.locator(".workspace").evaluate((el) => el.inert));
+    await page.keyboard.press("Escape");
+    assert(await page.locator("#menu").evaluate((el) => el === document.activeElement));
+    await click("menu");
     await page.locator('#nav a[href="#overview"]').click();
     await page.waitForSelector(".stats");
+    await page.locator("#identity").click();
+    await page.keyboard.press("Escape");
+    assert(!(await page.locator("#profile").evaluate((el) => el.open)));
+    await page.locator("#identity").click();
     await click("logout");
     await page.waitForSelector("#login");
     assert.deepEqual(errors, []);

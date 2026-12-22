@@ -2,27 +2,75 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4f6fa" />
     <title>登录 · PT-Accelerator</title>
     <link rel="icon" href="/static/mark.svg" />
+    <script src="/static/js/theme.js"></script>
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body class="login-page">
+    <button type="button" class="icon-button login-theme" data-theme-switch></button>
     <main class="login-card">
-      <div class="brand"><img width="40" height="40" alt="" src="/static/mark.svg" />PT-Accelerator</div>
-      <h1>登录管理台</h1>
-      <form id="login">
-        <label>用户名<input name="username" value="admin" required autocomplete="username" /></label>
-        <label
-          >密码<input name="password" type="password" autofocus required autocomplete="current-password"
-        /></label>
-        <p id="error" class="error" role="alert" hidden></p>
-        <button type="submit" class="primary">登录</button>
-      </form>
-      <p class="tip">
-        升级前已设置登录密码的用户可沿用原密码。首次登录可在挂载的配置目录中查看
-        <code>initial-password.txt</code>。
-      </p>
+      <div class="login-art">
+        <div class="brand"><img width="40" height="40" alt="" src="/static/mark.svg" />PT-Accelerator</div>
+        <img class="login-stack" src="/static/stack.svg" alt="" width="680" height="308" />
+        <div class="login-legend">
+          <span>Tracker 管理</span><i></i><span>Hosts 订阅</span><i></i><span>IP 优选</span>
+        </div>
+      </div>
+      <div class="sign-in">
+        <h1>登录管理台</h1>
+        <p class="login-sub">使用这台设备的 PT-Accelerator 管理员账户。</p>
+        <form id="login">
+          <label
+            >用户名
+            <span class="login-input"
+              ><span id="username-icon"></span>
+              <input
+                name="username"
+                value="admin"
+                required
+                autocomplete="username"
+                maxlength="100"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </span>
+          </label>
+          <div class="login-pw">
+            <label for="login-password">密码</label>
+            <div class="login-input">
+              <span id="lock-icon"></span>
+              <input
+                id="login-password"
+                name="password"
+                type="password"
+                placeholder="输入管理密码"
+                autofocus
+                required
+                autocomplete="current-password"
+              />
+              <button
+                class="icon-button"
+                type="button"
+                id="password-toggle"
+                aria-label="显示密码"
+                aria-pressed="false"
+              ></button>
+            </div>
+          </div>
+          <p id="error" class="error" role="alert" hidden></p>
+          <button type="submit" class="primary">登录</button>
+        </form>
+        <details class="login-help">
+          <summary>如何获取初始密码？</summary>
+          <p>
+            首次使用请打开挂载的配置目录，查看
+            <code>initial-password.txt</code>。已设置过密码的用户可继续使用原账号和密码。
+          </p>
+        </details>
+      </div>
     </main>
     <script type="module" src="/static/js/login.js"></script>
   </body>

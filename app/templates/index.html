@@ -2,17 +2,29 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#10272d" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4f6fa" />
     <link rel="icon" href="/static/mark.svg" />
+    <script src="/static/js/theme.js"></script>
     <link rel="stylesheet" href="/static/style.css" />
     <title>PT-Accelerator</title>
   </head>
   <body>
-    <aside id="sidebar">
-      <a href="#overview" class="brand"
-        ><img width="36" height="36" src="/static/mark.svg" alt="" />PT-Accelerator</a
-      >
+    <a class="skip" href="#content">跳到正文</a>
+    <aside id="sidebar" aria-label="侧边栏">
+      <div class="sidebar-head">
+        <a href="#overview" class="brand" aria-label="PT-Accelerator 运行概览">
+          <img width="36" height="36" src="/static/mark.svg" alt="" />
+          <span>PT-Accelerator</span>
+        </a>
+        <button
+          type="button"
+          data-action="close-nav"
+          class="icon-button"
+          id="drawer-close"
+          aria-label="关闭菜单"
+        ></button>
+      </div>
       <nav aria-label="主菜单" id="nav"></nav>
       <div class="side-foot">
         <div id="service-state"></div>
@@ -21,7 +33,7 @@
     </aside>
     <div id="scrim" data-action="close-nav" hidden></div>
     <div class="workspace">
-      <header>
+      <header class="topbar">
         <button
           id="menu"
           class="icon-button"
@@ -29,35 +41,37 @@
           aria-label="展开菜单"
           aria-controls="sidebar"
           aria-expanded="false"
-        >
-          ☰
-        </button>
-        <div class="breadcrumb">
-          <span>管理台</span><span aria-hidden="true">/</span><strong id="crumb">概览</strong>
+        ></button>
+        <div class="heading">
+          <h1 id="crumb">运行概览</h1>
+          <span id="mode"></span>
         </div>
         <div class="top-actions">
           <button
             data-action="refresh"
+            type="button"
             class="icon-button"
-            title="刷新页面数据"
-            aria-label="刷新页面数据"
+            title="刷新数据"
+            aria-label="刷新数据"
             id="refresh"
           ></button>
-          <a href="#account" id="identity"></a>
-          <button
-            data-action="logout"
-            class="icon-button"
-            title="退出登录"
-            aria-label="退出登录"
-            id="logout"
-          ></button>
+          <button type="button" class="icon-button" data-theme-switch></button>
+          <details class="profile" id="profile">
+            <summary id="identity" aria-label="账户菜单"></summary>
+            <div class="profile-list">
+              <a href="#account" id="profile-edit">账户设置</a>
+              <button type="button" data-action="logout" id="logout">退出登录</button>
+            </div>
+          </details>
         </div>
       </header>
-      <main>
-        <section id="titlebar" class="titlebar"></section>
+      <main id="content" tabindex="-1">
         <div id="alerts"></div>
-        <div id="progress" aria-live="polite"></div>
-        <section id="view"><p class="muted">正在读取配置…</p></section>
+        <div id="progress" aria-live="polite" aria-atomic="true"></div>
+        <section id="titlebar" class="titlebar"></section>
+        <div id="view" aria-busy="true">
+          <div class="loading"><span class="spinner"></span>正在读取配置…</div>
+        </div>
       </main>
     </div>
     <dialog id="modal" aria-labelledby="dialog-title"></dialog>
