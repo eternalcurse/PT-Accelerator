@@ -1,0 +1,116 @@
+name: Test and package PT-Accelerator
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Check the release version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          from app import __version__
+          assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
+          assert os.environ["GITHUB_REF_NAME"] == f"v{__version__}"
+          assert f'org.opencontainers.image.version="{__version__}"' in Path("Dockerfile").read_text()
+          PY
+      - run: 'python -m pip install --only-binary=:all: -r requirements-dev.txt'
+      - run: ruff check app tests tools && ruff format --check app tests tools
+      - run: python -m pytest -q
+      - run: docker compose config --quiet
+      - run: docker compose -f compose.preview.yml config --quiet
+      - name: Test the UI in desktop and mobile viewports
+        if: matrix.python == '3.13'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
+          export PTA_PYTHON="$(command -v python)"
+          export CHROME_PATH="$(command -v google-chrome)"
+          node tests/ui_smoke.cjs
+
+  image:
+    needs: tests
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build and verify on the target architecture
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+          docker buildx build --load --provenance=false --platform "linux/$ARCH" -t "pta-check:$ARCH" .
+          python tests/smoke_image.py "pta-check:$ARCH" --platform "linux/$ARCH"
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: docker save -o "image-$ARCH.tar" "pta-check:$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: image
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: docker-hub-release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the two tested images and a multi-platform index
+        env:
+          REPO: ${{ secrets.DOCKERHUB_USERNAME }}/pt-accelerator
+        run: |
+          for arch in amd64 arm64; do
+            docker load -i "image-$arch.tar"
+            docker tag "pta-check:$arch" "$REPO:$GITHUB_REF_NAME-$arch"
+            docker push "$REPO:$GITHUB_REF_NAME-$arch"
+          done
+          docker buildx imagetools create \
+            --tag "$REPO:$GITHUB_REF_NAME" --tag "$REPO:latest" \
+            "$REPO:$GITHUB_REF_NAME-amd64" "$REPO:$GITHUB_REF_NAME-arm64"
+          docker buildx imagetools inspect "$REPO:$GITHUB_REF_NAME"

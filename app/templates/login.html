@@ -1,74 +1,29 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>登录 - PT-Accelerator</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            background-color: #f5f7fb;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-        }
-        .login-card {
-            width: 100%;
-            max-width: 400px;
-            padding: 2rem;
-            border: none;
-            border-radius: 0.5rem;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
-            background-color: #ffffff;
-        }
-        .login-card .logo {
-            text-align: center;
-            margin-bottom: 1.5rem;
-        }
-        .login-card .logo h1 {
-            font-size: 1.8rem;
-            font-weight: 600;
-            color: #4361ee;
-        }
-        .form-control:focus {
-            border-color: #4361ee;
-            box-shadow: 0 0 0 0.25rem rgba(67, 97, 238, 0.25);
-        }
-        .btn-primary {
-            background-color: #4361ee;
-            border-color: #4361ee;
-        }
-        .btn-primary:hover {
-            background-color: #3f37c9;
-            border-color: #3f37c9;
-        }
-    </style>
-</head>
-<body>
-    <div class="login-card">
-        <div class="logo">
-            <h1>PT-Accelerator</h1>
-        </div>
-        {% if error_message %}
-        <div class="alert alert-danger" role="alert">
-            {{ error_message }}
-        </div>
-        {% endif %}
-        <form method="post">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <div class="mb-3">
-                <label for="username" class="form-label">用户名</label>
-                <input type="text" class="form-control" id="username" name="username" required>
-            </div>
-            <div class="mb-3">
-                <label for="password" class="form-label">密码</label>
-                <input type="password" class="form-control" id="password" name="password" required>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">登录</button>
-        </form>
-    </div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html> 
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>登录 · PT-Accelerator</title>
+    <link rel="icon" href="/static/mark.svg" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <div class="brand"><img width="40" height="40" alt="" src="/static/mark.svg" />PT-Accelerator</div>
+      <h1>登录管理台</h1>
+      <form id="login">
+        <label>用户名<input name="username" value="admin" required autocomplete="username" /></label>
+        <label
+          >密码<input name="password" type="password" autofocus required autocomplete="current-password"
+        /></label>
+        <p id="error" class="error" role="alert" hidden></p>
+        <button type="submit" class="primary">登录</button>
+      </form>
+      <p class="tip">
+        升级前已设置登录密码的用户可沿用原密码。首次登录可在挂载的配置目录中查看
+        <code>initial-password.txt</code>。
+      </p>
+    </main>
+    <script type="module" src="/static/js/login.js"></script>
+  </body>
+</html>

@@ -1,145 +1,144 @@
+"""APScheduler only triggers jobs. All data updates share one bounded in-process worker."""
+
+import copy
 import logging
-from typing import Dict, Any
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from app.services.cloudflare_speed_test import CloudflareSpeedTestService
-from app.services.hosts_manager import HostsManager
+from app.services.engine import Engine
+from app.storage import read_json, write_json
 
-logger = logging.getLogger(__name__)
+LOG = logging.getLogger(__name__)
+JOBS = {"subscriptions": "sources", "cloudflare": "speed", "auto_import": "import"}
+NAMES = {
+    "all": "全部更新",
+    "speed": "Cloudflare 优选",
+    "sources": "订阅更新",
+    "import": "下载器导入",
+    "apply": "应用配置",
+    "update": "更新 Hosts",
+    "resume": "恢复自动写入",
+}
+
 
 class SchedulerService:
-    """调度器服务，用于定时执行任务"""
-    
-    def __init__(self, config: Dict[str, Any], cloudflare_service: CloudflareSpeedTestService, hosts_manager: HostsManager):
-        self.config = config
-        self.cloudflare_service = cloudflare_service
-        self.hosts_manager = hosts_manager
-        self.scheduler = None  # 初始化为None，在start时创建
-        self._create_scheduler()  # 创建新的调度器
-        # 添加任务状态追踪
-        self.task_status = {"status": "done", "message": "无任务"}
-    
-    def _create_scheduler(self):
-        """创建一个新的调度器实例"""
-        # 防止残留
-        if self.scheduler is not None:
-            try:
-                self.scheduler.shutdown(wait=False)
-            except Exception:
-                pass
-            self.scheduler = None
-        self.scheduler = BackgroundScheduler()
-        self._setup_jobs()
-        logger.info("已创建新的调度器实例")
-    
-    def update_config(self, config: Dict[str, Any]):
-        """更新配置"""
-        logger.info("更新调度器配置")
-        old_config = self.config
-        self.config = config
-        
-        # 检查CRON是否变更
-        old_cron = old_config.get("cloudflare", {}).get("cron", "0 0 * * *")
-        new_cron = config.get("cloudflare", {}).get("cron", "0 0 * * *")
-        if old_cron != new_cron:
-            logger.info(f"CRON表达式已更新: {old_cron} -> {new_cron}")
-            
-            # 如果调度器正在运行，需要重启调度器
-            if self.is_running():
-                logger.info("由于CRON表达式变更，需要重启调度器")
-                self.stop()
-                self._create_scheduler()
-                self.start()
-            else:
-                # 调度器未运行，只需要更新任务配置
-                self._setup_jobs()
-        else:
-            # CRON未变更，只需要更新配置
-            logger.info("CRON表达式未变更，无需重启调度器")
-    
-    def _setup_jobs(self):
-        """设置定时任务"""
-        if not self.scheduler:
-            logger.error("调度器实例不存在，无法设置任务")
-            return
-            
-        # 清除现有的所有任务
-        if self.scheduler.running:
-            logger.info("清除现有的所有定时任务")
-            self.scheduler.remove_all_jobs()
-        else:
-            logger.info("调度器未运行，不需要清除任务")
-        
-        # 添加合并后的定时任务（IP优选+更新hosts）
-        cloudflare_config = self.config.get("cloudflare", {})
-        if cloudflare_config.get("enable", True):
-            cron_expr = cloudflare_config.get("cron", "0 0 * * *")  # 默认每天0点执行
-            logger.info(f"准备添加定时任务，CRON表达式: {cron_expr}")
-            
-            try:
-                # 创建一个组合任务函数
-                def combined_task():
-                    logger.info("开始执行组合任务：优选IP + 更新hosts源（严格串行）")
-                    # 更新任务状态
-                    self.task_status = {"status": "running", "message": "正在执行定时IP优选任务"}
-                    try:
-                        self.hosts_manager.run_cfst_and_update_hosts()
-                        self.task_status = {"status": "done", "message": "定时IP优选任务完成"}
-                        logger.info("组合任务完成：优选IP + 更新hosts源（严格串行）")
-                    except Exception as e:
-                        self.task_status = {"status": "done", "message": f"定时任务失败: {str(e)}"}
-                        logger.error(f"执行定时任务失败: {str(e)}")
-                
-                self.scheduler.add_job(
-                    combined_task,
-                    CronTrigger.from_crontab(cron_expr),
-                    id="combined_cloudflare_and_hosts_task",
-                    name="IP优选与Hosts更新定时任务"
-                )
-                logger.info(f"已添加组合定时任务(IP优选与Hosts更新)，CRON表达式: {cron_expr}")
-            except Exception as e:
-                logger.error(f"添加组合定时任务失败: {str(e)}")
-        else:
-            logger.info("CloudflareSpeedTest优选功能已禁用，不添加相关定时任务")
-    
+    def __init__(self, engine: Engine, timezone="Asia/Shanghai"):
+        self.engine = engine
+        self.timezone = ZoneInfo(timezone)
+        self.scheduler = BackgroundScheduler(
+            timezone=self.timezone,
+            job_defaults={"misfire_grace_time": 3600, "coalesce": True, "max_instances": 1},
+        )
+        self.lock = threading.RLock()
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pta-updates")
+        self.active = None
+        self.pending = []
+        self.stopped = False
+        self.history_path = engine.store.folder / "last-tasks.json"
+        self.history = read_json(self.history_path)
+        self.idle = threading.Event()
+        self.idle.set()
+
+    def configure(self):
+        config = self.engine.store.read()
+        for section, kind in JOBS.items():
+            setting = config[section]
+            if not setting["enable"]:
+                if self.scheduler.get_job(kind):
+                    self.scheduler.remove_job(kind)
+                continue
+            trigger = CronTrigger.from_crontab(setting["cron"], timezone=self.timezone)
+            self.scheduler.add_job(
+                self.submit, trigger, id=kind, args=[kind], name=NAMES[kind], replace_existing=True
+            )
+
     def start(self):
-        """启动调度器"""
-        if self.scheduler is None:
-            self._create_scheduler()
-        if not self.scheduler.running:
-            self.scheduler.start()
-            logger.info("调度器已启动")
-    
+        self.configure()
+        self.scheduler.start()
+        now = datetime.now(self.timezone)
+        for job in self.scheduler.get_jobs():
+            finished = self.history.get(job.id, {}).get("finished")
+            if finished:
+                last = datetime.fromtimestamp(finished, self.timezone)
+                missed = job.trigger.get_next_fire_time(last, now)
+                if missed and missed < now:
+                    self.submit(job.id)
+
     def stop(self):
-        """停止调度器"""
-        if self.scheduler:
-            if self.scheduler.running:
-                self.scheduler.shutdown(wait=False)
-            self.scheduler = None
-            logger.info("调度器已停止并清除")
-    
-    def is_running(self) -> bool:
-        """检查调度器是否运行中"""
-        return self.scheduler is not None and self.scheduler.running
-    
-    def get_jobs(self) -> list:
-        """获取所有定时任务"""
-        jobs = []
-        if self.scheduler:
-            for job in self.scheduler.get_jobs():
-                next_run = job.next_run_time.strftime("%Y-%m-%d %H:%M:%S") if job.next_run_time else "未安排"
-                jobs.append({
-                    "id": job.id,
-                    "name": job.name,
-                    "next_run": next_run
-                })
-        return jobs
-        
-    def get_task_status(self):
-        """获取当前任务状态
-        
-        Returns:
-            任务状态字典: 包含status和message
-        """
-        return self.task_status
+        if self.scheduler.running:
+            self.scheduler.shutdown(wait=False)
+        with self.lock:
+            self.stopped = True
+        self.worker.shutdown(wait=True, cancel_futures=True)
+
+    def submit(self, kind):
+        if kind not in NAMES:
+            raise ValueError("未知任务")
+        with self.lock:
+            if self.stopped:
+                raise ValueError("正在关闭")
+            if kind in self.pending:
+                return "queued"
+            if self.active and self.active["kind"] == kind and kind not in ("apply", "sources"):
+                return "running"
+            self.idle.clear()
+            self.pending.append(kind)
+            self.worker.submit(self._run, kind)
+        return "queued"
+
+    def _run(self, kind):
+        with self.lock:
+            self.pending.remove(kind)
+            self.active = {"kind": kind, "started": time.time(), "message": "任务启动中"}
+        try:
+            state, detail = self.engine.perform(kind, self.progress)
+        except Exception as exc:
+            state = "failed"
+            detail = "更新失败，请检查文件权限、管理区标记及配置"
+            LOG.error("更新失败 (%s)", type(exc).__name__)
+        with self.lock:
+            item = {**self.active, "status": state, "message": detail, "finished": time.time()}
+            self.history[kind] = item
+            self.active = None
+            LOG.info("%s [%s] %s", NAMES[kind], state, detail)
+            try:
+                write_json(self.history_path, self.history)
+            except OSError:
+                LOG.error("无法保存任务结果，请检查配置目录")
+            if not self.pending:
+                self.idle.set()
+
+    def progress(self, message):
+        with self.lock:
+            if self.active:
+                self.active["message"] = message
+
+    def recover(self, name):
+        with self.lock:
+            if self.active or self.pending:
+                raise ValueError("请等当前任务完成后再恢复 Hosts")
+            result = self.engine.hosts.restore(name)
+            LOG.info("已恢复指定 Hosts 管理区并暂停自动写入")
+            return result
+
+    def status(self):
+        with self.lock:
+            jobs = {
+                j.id: j.next_run_time.timestamp()
+                for j in self.scheduler.get_jobs()
+                if getattr(j, "next_run_time", None)
+            }
+            return {
+                "active": copy.deepcopy(self.active),
+                "pending": self.pending.copy(),
+                "history": copy.deepcopy(self.history),
+                "next": jobs,
+                "running": self.scheduler.running,
+                "timezone": str(self.timezone),
+            }

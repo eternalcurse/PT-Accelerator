@@ -1,456 +1,200 @@
-import logging
+"""CFST is a read-only producer of candidates. Only HostsFile writes the system file."""
+
+import csv
+import ipaddress
+import math
 import os
-import json
-import subprocess
-import time
+import re
+import shlex
 import shutil
-import glob
-from typing import Dict, List, Any, Optional
+import subprocess
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from app.services.hosts_manager import HostsManager
+import dns.exception
+import dns.resolver
 
-logger = logging.getLogger(__name__)
+from app.models import within
+
+# https://www.cloudflare.com/ips/ — allow local DNS answers only from published CDN ranges.
+NETWORKS = tuple(
+    map(
+        ipaddress.ip_network,
+        """
+173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18
+108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17
+162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32
+2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+""".split(),
+    )
+)
+FILES = {4: "ip.txt", 6: "ipv6.txt"}
+DEFAULT_DATA = Path(__file__).resolve().parents[2] / "CloudflareST_linux_amd64"
+NUMERIC = {
+    "-n": (1, 500),
+    "-t": (1, 20),
+    "-dn": (1, 50),
+    "-dt": (1, 60),
+    "-tp": (1, 65535),
+    "-tl": (1, 9999),
+    "-tll": (0, 9999),
+    "-tlr": (0, 1),
+    "-sl": (0, 10000),
+    "-p": (0, 100),
+    "-httping-code": (0, 599),
+}
+FLAGS = {"-httping", "-dd"}
+
+
+def is_cf_ip(value, family=None):
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return (family is None or ip.version == family) and any(ip in net for net in NETWORKS)
+
+
+def arguments(config: dict) -> list[str]:
+    """Keep paths, target networks and executable selection out of Web-supplied arguments."""
+    parts = iter(shlex.split(config.get("additional_args") or ""))
+    args = {}
+    for entry in parts:
+        key, sep, value = entry.partition("=")
+        if key in args:
+            raise ValueError("测速参数重复")
+        if key in FLAGS and not sep:
+            args[key] = None
+            continue
+        if not sep:
+            value = next(parts, "")
+        if key in NUMERIC and re.fullmatch(r"\d+(?:\.\d+)?", value):
+            num = float(value)
+            if not NUMERIC[key][0] <= num <= NUMERIC[key][1]:
+                raise ValueError(f"{key} 的数值超出范围")
+            if key not in ("-sl", "-tlr"):
+                if not num.is_integer():
+                    raise ValueError(f"{key} 需要整数")
+                value = str(int(num))
+            args[key] = value
+        elif key == "-cfcolo" and re.fullmatch(r"[A-Za-z]{3}(,[A-Za-z]{3}){0,24}", value):
+            args[key] = value.upper()
+        else:
+            raise ValueError("测速参数不受支持或缺少值，请检查参数说明")
+    if int(args.get("-tll", 0)) > int(args.get("-tl", 9999)):
+        raise ValueError("最低延迟不能高于延迟上限")
+    args.setdefault("-n", "60")
+    args.setdefault("-p", "0")
+    if not config.get("download") and not any(key in args for key in ("-sl", "-dn", "-dt")):
+        args["-dd"] = None
+    return [part for pair in args.items() for part in pair if part is not None]
+
+
+def detect(name: str) -> str:
+    """Ask the NAS resolver directly instead of consulting our own /etc/hosts."""
+    answered = False
+    uncertain = False
+    for record in ("A", "AAAA"):
+        try:
+            answers = dns.resolver.resolve(name + ".", record, lifetime=2.5, search=False)
+            if any(is_cf_ip(answer.address) for answer in answers):
+                return "cloudflare"
+            answered = True
+        except dns.resolver.NoAnswer:
+            continue
+        except (dns.exception.DNSException, OSError):
+            uncertain = True
+    return "other" if answered and not uncertain else "unknown"
+
+
+def classify(domains, allowlist, lookup=detect):
+    names = sorted(set(domains))
+
+    def check(name):
+        if any(within(name, rule) for rule in allowlist):
+            return "manual"
+        return lookup(name)
+
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="tracker-dns") as pool:
+        return dict(zip(names, pool.map(check, names), strict=True))
+
+
+def parse_result(path, family, args):
+    min_speed = float(args[args.index("-sl") + 1]) if "-sl" in args and "-dd" not in args else 0
+    if path.is_file():
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            for row in csv.reader(handle):
+                if len(row) < 6 or not is_cf_ip(row[0], family):
+                    continue
+                try:
+                    received = int(row[2])
+                    loss, delay, speed = map(float, row[3:6])
+                except ValueError:
+                    continue
+                if (
+                    received > 0
+                    and 0 <= loss < 1
+                    and 0 <= delay < 60000
+                    and math.isfinite(speed)
+                    and speed >= min_speed
+                ):
+                    return {"ip": row[0], "ms": delay, "mbps": speed, "time": time.time()}
+    raise ValueError(f"IPv{family} 未找到符合条件的 IP")
+
 
 class CloudflareSpeedTestService:
-    """CloudflareSpeedTest服务，用于测试优选Cloudflare IP"""
-    
-    def __init__(self, config: Dict[str, Any], hosts_manager: HostsManager):
-        self.config = config
-        self.hosts_manager = hosts_manager
-        
-        # 工作目录
-        self.base_dir = os.getcwd()
-        logger.info(f"当前工作目录: {self.base_dir}")
-        
-        # 查找CloudflareSpeedTest可执行文件
-        self.cft_path = self._find_cloudflare_st()
-        self.bin_dir = os.path.dirname(self.cft_path)
-        
-        # 结果和IP文件路径
-        self.result_file = os.path.join(self.base_dir, "result.csv")
-        self.ip_file = os.path.join(self.base_dir, "ip.txt")
-        self.ipv6_file = os.path.join(self.base_dir, "ipv6.txt")
-        
-        # 记录当前状态
-        self.running = False
-        
-        # 输出初始化信息
-        logger.info(f"CloudflareSpeedTest可执行文件: {self.cft_path}")
-        logger.info(f"CloudflareSpeedTest目录: {self.bin_dir}")
-        logger.info(f"IP文件路径: {self.ip_file}")
-        logger.info(f"IPv6文件路径: {self.ipv6_file}")
-        logger.info(f"结果文件路径: {self.result_file}")
-        
-        # 确保IP文件存在
-        self._ensure_ip_files()
-        
-    def _find_cloudflare_st(self) -> str:
-        """查找CloudflareSpeedTest可执行文件"""
-        # 可能的路径
-        possible_paths = [
-            # 在当前目录查找
-            os.path.join(self.base_dir, "CloudflareST"),
-            os.path.join(self.base_dir, "CloudflareST_linux_amd64", "CloudflareST"),
-            
-            # 在系统目录查找
-            "/usr/local/bin/CloudflareST",
-            "/usr/bin/CloudflareST",
-            
-            # 在Docker环境中的路径
-            "/app/CloudflareST",
-            "/app/CloudflareST_linux_amd64/CloudflareST"
-        ]
-        
-        # 输出所有可能的路径方便调试
-        logger.info("正在查找CloudflareSpeedTest可执行文件...")
-        for path in possible_paths:
-            logger.info(f"检查路径: {path} - {'存在' if os.path.exists(path) else '不存在'}")
-        
-        # 查找可执行文件
-        for path in possible_paths:
-            if os.path.exists(path) and os.access(path, os.X_OK):
-                logger.info(f"找到可执行的CloudflareSpeedTest: {path}")
-                return path
-                
-        # 如果没有找到可执行文件，使用相对路径并发出警告
-        logger.warning("未找到CloudflareSpeedTest可执行文件，将使用默认路径 ./CloudflareST_linux_amd64/CloudflareST")
-        return "./CloudflareST_linux_amd64/CloudflareST"
-        
-    def update_config(self, config: Dict[str, Any]):
-        """更新配置"""
-        self.config = config
-    
-    def _ensure_ip_files(self):
-        """确保IP文件存在"""
-        logger.info(f"确保IP文件存在: {self.ip_file}")
-        
-        # 检查当前目录下是否已存在ip.txt
-        if os.path.exists(self.ip_file):
-            logger.info(f"IP文件已存在: {self.ip_file}")
-            self._verify_ip_file(self.ip_file)
-            return
-        
-        # 未找到ip.txt，尝试在可执行文件同目录下查找
-        bin_dir_ip_file = os.path.join(self.bin_dir, "ip.txt")
-        if os.path.exists(bin_dir_ip_file):
-            logger.info(f"在可执行文件目录下找到IP文件: {bin_dir_ip_file}")
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.binary = os.getenv("CFST_BIN") or shutil.which("cfst") or shutil.which("CloudflareST")
+
+    def input_file(self, family):
+        path = self.folder / "cfst" / FILES[family]
+        if not path.exists():
+            path = DEFAULT_DATA / FILES[family]
+        return path.resolve()
+
+    def run(self, family: int, config: dict) -> dict:
+        if not self.binary:
+            raise ValueError("未安装 CFST，仍可独立更新订阅")
+        args = arguments(config)
+        source = self.input_file(family)
+        if not source.is_file():
+            raise ValueError(f"找不到 IPv{family} 数据文件")
+        # Prevent raw command options or unrelated IP ranges from becoming probe targets.
+        ranges = []
+        for line in source.read_text(encoding="utf-8-sig").splitlines():
+            item = line.partition("#")[0].strip()
+            if item:
+                net = ipaddress.ip_network(item, strict=False)
+                if family == 4 and str(net) == "104.16.0.0/12":
+                    # The 1.2 data file can still be bind-mounted by existing installations.
+                    ranges.extend(["104.16.0.0/13", "104.24.0.0/14"])
+                    continue
+                if net.version != family or not any(
+                    net.subnet_of(block) for block in NETWORKS if block.version == family
+                ):
+                    raise ValueError(f"IPv{family} 测速文件包含非 Cloudflare 网段")
+                ranges.append(str(net))
+        if not ranges:
+            raise ValueError(f"IPv{family} 测速文件为空")
+        with tempfile.TemporaryDirectory(prefix="pta-cfst-") as tmp:
+            input_file = Path(tmp) / FILES[family]
+            input_file.write_text("\n".join(ranges) + "\n", encoding="ascii")
+            out = Path(tmp) / "result.csv"
+            cmd = [str(Path(self.binary).resolve()), *args, "-f", str(input_file), "-o", str(out)]
             try:
-                # 复制到当前目录
-                shutil.copy(bin_dir_ip_file, self.ip_file)
-                logger.info(f"已复制IP文件: {bin_dir_ip_file} -> {self.ip_file}")
-                self._verify_ip_file(self.ip_file)
-                return
-            except Exception as e:
-                logger.error(f"复制IP文件失败: {str(e)}")
-        
-        # 在其他可能位置查找
-        logger.info("在其他位置查找IP文件...")
-        possible_paths = [
-            os.path.join(self.base_dir, "CloudflareST_linux_amd64", "ip.txt"),
-            "/usr/local/bin/ip.txt",
-            "/usr/local/share/CloudflareST/ip.txt",
-            "/app/ip.txt"
-        ]
-        
-        for path in possible_paths:
-            logger.info(f"检查路径: {path} - {'存在' if os.path.exists(path) else '不存在'}")
-            if os.path.exists(path):
-                try:
-                    shutil.copy(path, self.ip_file)
-                    logger.info(f"已复制IP文件: {path} -> {self.ip_file}")
-                    self._verify_ip_file(self.ip_file)
-                    return
-                except Exception as e:
-                    logger.error(f"复制IP文件失败: {str(e)}")
-        
-        # 还是找不到，创建一个基本的
-        logger.warning(f"未找到现有IP文件，创建一个基本的Cloudflare IP列表在 {self.ip_file}")
-        self._create_default_ip_file()
-        
-        # 同样处理IPv6文件
-        if self.config.get("cloudflare", {}).get("ipv6", False):
-            self._ensure_ipv6_file()
-    
-    def _verify_ip_file(self, file_path: str):
-        """验证IP文件是否有效"""
-        try:
-            with open(file_path, 'r') as f:
-                content = f.read()
-                line_count = len(content.splitlines())
-                logger.info(f"IP文件内容长度: {len(content)} 字节, {line_count} 行")
-                if len(content) < 10 or line_count < 2:
-                    logger.warning(f"IP文件内容可能无效，将创建默认IP文件")
-                    self._create_default_ip_file()
-        except Exception as e:
-            logger.error(f"读取IP文件失败: {str(e)}")
-            self._create_default_ip_file()
-    
-    def _create_default_ip_file(self):
-        """创建默认的IP文件"""
-        try:
-            # 确保目录存在
-            os.makedirs(os.path.dirname(self.ip_file), exist_ok=True)
-            
-            with open(self.ip_file, "w") as f:
-                f.write("# Cloudflare IP Ranges\n")
-                f.write("# From: https://www.cloudflare.com/ips/\n")
-                f.write("1.1.1.0/24\n")  # Cloudflare DNS
-                f.write("1.0.0.0/24\n")  # Cloudflare DNS
-                f.write("104.16.0.0/12\n")  # Cloudflare CDN
-                f.write("172.64.0.0/13\n")  # Cloudflare CDN
-                f.write("173.245.48.0/20\n")  # Cloudflare
-                f.write("103.21.244.0/22\n")  # Cloudflare
-                f.write("103.22.200.0/22\n")  # Cloudflare
-                f.write("103.31.4.0/22\n")  # Cloudflare
-                f.write("141.101.64.0/18\n")  # Cloudflare
-                f.write("108.162.192.0/18\n")  # Cloudflare
-                f.write("190.93.240.0/20\n")  # Cloudflare
-                f.write("188.114.96.0/20\n")  # Cloudflare
-                f.write("197.234.240.0/22\n")  # Cloudflare
-                f.write("198.41.128.0/17\n")  # Cloudflare
-                f.write("162.158.0.0/15\n")  # Cloudflare
-                f.write("104.16.0.0/13\n")  # Cloudflare
-                f.write("104.24.0.0/14\n")  # Cloudflare
-            
-            # 输出文件信息
-            if os.path.exists(self.ip_file):
-                file_size = os.path.getsize(self.ip_file)
-                logger.info(f"成功创建IP文件: {self.ip_file}, 大小: {file_size} 字节")
-                with open(self.ip_file, 'r') as f:
-                    lines = f.readlines()
-                    logger.info(f"IP文件包含 {len(lines)} 行")
-            else:
-                logger.error(f"IP文件创建失败: {self.ip_file}")
-        except Exception as e:
-            logger.error(f"创建IP文件失败: {str(e)}")
-    
-    def _ensure_ipv6_file(self):
-        """确保IPv6文件存在"""
-        logger.info(f"确保IPv6文件存在: {self.ipv6_file}")
-        
-        if os.path.exists(self.ipv6_file):
-            logger.info(f"IPv6文件已存在: {self.ipv6_file}")
-            return
-        
-        # 在可执行文件目录下查找
-        bin_dir_ipv6_file = os.path.join(self.bin_dir, "ipv6.txt")
-        if os.path.exists(bin_dir_ipv6_file):
-            try:
-                shutil.copy(bin_dir_ipv6_file, self.ipv6_file)
-                logger.info(f"已复制IPv6文件: {bin_dir_ipv6_file} -> {self.ipv6_file}")
-                return
-            except Exception as e:
-                logger.error(f"复制IPv6文件失败: {str(e)}")
-        
-        # 在其他位置查找
-        possible_paths = [
-            os.path.join(self.base_dir, "CloudflareST_linux_amd64", "ipv6.txt"),
-            "/usr/local/bin/ipv6.txt",
-            "/usr/local/share/CloudflareST/ipv6.txt",
-            "/app/ipv6.txt"
-        ]
-        
-        for path in possible_paths:
-            if os.path.exists(path):
-                try:
-                    shutil.copy(path, self.ipv6_file)
-                    logger.info(f"已复制IPv6文件: {path} -> {self.ipv6_file}")
-                    return
-                except Exception as e:
-                    logger.error(f"复制IPv6文件失败: {str(e)}")
-        
-        # 创建一个基本的IPv6文件
-        try:
-            with open(self.ipv6_file, "w") as f:
-                f.write("# Cloudflare IPv6 Ranges\n")
-                f.write("# From: https://www.cloudflare.com/ips/\n")
-                f.write("2400:cb00::/32\n")
-                f.write("2405:8100::/32\n")
-                f.write("2606:4700::/32\n")
-                f.write("2803:f800::/32\n")
-                f.write("2a06:98c0::/29\n")
-                f.write("2c0f:f248::/32\n")
-            
-            logger.info(f"成功创建IPv6文件: {self.ipv6_file}")
-        except Exception as e:
-            logger.error(f"创建IPv6文件失败: {str(e)}")
-    
-    def run(self):
-        """运行CloudflareSpeedTest"""
-        if self.running:
-            logger.warning("CloudflareSpeedTest已在运行中，跳过本次执行")
-            return False
-        
-        try:
-            self.running = True
-            logger.info("开始运行CloudflareSpeedTest...")
-            
-            # 确保IP文件存在
-            self._ensure_ip_files()
-            
-            # 验证文件和可执行文件是否存在
-            if not os.path.exists(self.cft_path):
-                logger.error(f"CloudflareSpeedTest可执行文件不存在: {self.cft_path}")
-                return {
-                    "success": False,
-                    "logs": [f"错误: CloudflareSpeedTest可执行文件不存在: {self.cft_path}"]
-                }
-            
-            if not os.path.exists(self.ip_file):
-                logger.error(f"IP文件不存在: {self.ip_file}")
-                return {
-                    "success": False,
-                    "logs": [f"错误: IP文件不存在: {self.ip_file}"]
-                }
-            
-            # 列出目录内容，便于调试
-            logger.info(f"当前目录文件列表: {', '.join(os.listdir(self.base_dir))}")
-            
-            # 构建命令行参数
-            cmd = [self.cft_path]
-            
-            # 添加配置中的参数
-            cloudflare_config = self.config.get("cloudflare", {})
-            
-            # 注意：不要使用ipv4参数，CloudflareSpeedTest默认就是测试IPv4
-            # 只有需要IPv6时才添加-ipv6参数
-            if cloudflare_config.get("ipv6", False):
-                cmd.append("-ipv6")
-            
-            # 输出文件 - 使用绝对路径
-            cmd.extend(["-o", self.result_file])
-            
-            # 显式指定IP文件 - 使用绝对路径
-            cmd.extend(["-f", self.ip_file])
-            
-            # 其他参数
-            additional_args = cloudflare_config.get("additional_args", "")
-            if additional_args:
-                # 确保额外参数中不包含-ipv4
-                args_list = []
-                for arg in additional_args.split():
-                    if arg.strip() != "-ipv4":
-                        args_list.append(arg.strip())
-                if args_list:
-                    cmd.extend(args_list)
-            
-            # 设置工作目录
-            working_dir = self.base_dir
-            
-            # 运行命令
-            cmd_str = ' '.join(cmd)
-            logger.info(f"执行命令: {cmd_str}")
-            logger.info(f"工作目录: {working_dir}")
-            
-            # 将命令写入临时脚本文件，便于调试
-            script_path = os.path.join(self.base_dir, "cloudflare_test.sh")
-            with open(script_path, "w") as f:
-                f.write("#!/bin/bash\n")
-                f.write(f"cd {working_dir}\n")
-                f.write(f"{cmd_str}\n")
-            os.chmod(script_path, 0o755)
-            logger.info(f"已创建调试脚本: {script_path}")
-            
-            # 执行命令
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                cwd=working_dir  # 设置工作目录
-            )
-            
-            # 实时获取输出
-            logs = []
-            while True:
-                output = process.stdout.readline()
-                if output == '' and process.poll() is not None:
-                    break
-                if output:
-                    log_line = output.strip()
-                    logger.info(log_line)
-                    logs.append(log_line)
-            
-            # 获取错误信息
-            stderr = process.stderr.read()
-            if stderr:
-                logger.error(f"CloudflareSpeedTest执行错误: {stderr}")
-                logs.append(f"错误: {stderr}")
-            
-            # 检查结果
-            if os.path.exists(self.result_file):
-                # 处理结果
-                self._process_results()
-                logger.info("CloudflareSpeedTest执行完成")
-            else:
-                logger.error("CloudflareSpeedTest执行失败，未生成结果文件")
-            
-            return {
-                "success": process.returncode == 0,
-                "logs": logs
-            }
-        except Exception as e:
-            logger.error(f"运行CloudflareSpeedTest出错: {str(e)}")
-            return {
-                "success": False,
-                "logs": [f"错误: {str(e)}"]
-            }
-        finally:
-            self.running = False
-    
-    def _process_results(self):
-        """处理测试结果"""
-        try:
-            if not os.path.exists(self.result_file):
-                logger.error("结果文件不存在")
-                return
-            
-            # 读取结果文件
-            with open(self.result_file, 'r') as f:
-                lines = f.readlines()
-            
-            if len(lines) <= 1:  # 只有标题行
-                logger.warning("结果文件中没有有效数据")
-                return
-            
-            # 解析标题行
-            headers = lines[0].strip().split(',')
-            
-            # 获取IP和速度列的索引
-            ip_index = headers.index("IP")
-            speed_index = headers.index("下载速度 (MB/s)")
-            
-            # 获取最快的IP
-            best_ip = None
-            best_speed = 0
-            
-            for i in range(1, len(lines)):
-                data = lines[i].strip().split(',')
-                if len(data) > max(ip_index, speed_index):
-                    ip = data[ip_index]
-                    try:
-                        speed = float(data[speed_index])
-                        if speed > best_speed:
-                            best_speed = speed
-                            best_ip = ip
-                    except ValueError:
-                        continue
-            
-            if best_ip:
-                logger.info(f"找到最优IP: {best_ip}，速度: {best_speed} MB/s")
-                
-                # 更新所有启用的Tracker
-                for tracker in self.config.get("trackers", []):
-                    if tracker.get("enable", False):
-                        domain = tracker.get("domain")
-                        if domain:
-                            logger.info(f"为 {domain} 设置新的IP: {best_ip}")
-                            self.hosts_manager.add_cloudflare_ip(domain, best_ip)
-            else:
-                logger.warning("未找到合适的IP")
-                
-        except Exception as e:
-            logger.error(f"处理结果出错: {str(e)}")
-    
-    def get_last_result(self) -> Dict[str, Any]:
-        """获取最后一次测试结果"""
-        try:
-            if not os.path.exists(self.result_file):
-                return {"success": False, "message": "尚未执行测试或结果文件不存在"}
-            
-            # 获取文件修改时间
-            modified_time = os.path.getmtime(self.result_file)
-            modified_time_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(modified_time))
-            
-            # 读取结果文件
-            with open(self.result_file, 'r') as f:
-                lines = f.readlines()
-            
-            if len(lines) <= 1:
-                return {"success": False, "message": "结果文件中没有有效数据", "time": modified_time_str}
-            
-            # 解析结果
-            headers = lines[0].strip().split(',')
-            results = []
-            
-            for i in range(1, min(11, len(lines))):  # 最多返回前10条
-                data = lines[i].strip().split(',')
-                if len(data) >= len(headers):
-                    result = {}
-                    for j, header in enumerate(headers):
-                        result[header] = data[j]
-                    results.append(result)
-            
-            return {
-                "success": True,
-                "time": modified_time_str,
-                "results": results
-            }
-        except Exception as e:
-            logger.error(f"获取测试结果出错: {str(e)}")
-            return {"success": False, "message": f"获取测试结果出错: {str(e)}"}
-    
-    def is_running(self) -> bool:
-        """检查是否正在运行测试"""
-        return self.running 
+                result = subprocess.run(
+                    cmd,
+                    cwd=tmp,
+                    timeout=600,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("测速超过 10 分钟，已停止") from exc
+            if result.returncode != 0:
+                raise ValueError(f"CFST 退出码 {result.returncode}")
+            return parse_result(out, family, args)

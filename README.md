@@ -1,269 +1,119 @@
 # PT-Accelerator
 
-一个面向PT站点用户的全自动加速与管理平台，集成Cloudflare IP优选、PT Tracker批量管理、GitHub/TMDB等站点加速、下载器一键导入、Web可视化配置等多种功能，支持Docker一键部署，适合所有对网络加速和PT站点体验有高要求的用户。
+给 Linux NAS 用的 Hosts 管理工具。可以按域名验证 GitHub、TMDB 订阅，给使用 Cloudflare 的 PT 站点选择 IP，也可以只管理自己的固定记录。管理页面、图标和脚本都在镜像里。
 
----
+**v1.3.0 · Linux amd64 / arm64**　[旧版升级](#从原版-1x-升级) · [先试跑](#先试跑) · [正式部署](#正式部署) · [设置与恢复](#设置与恢复) · [开发和打包](docs/development.md)
 
-## 功能亮点
+![PT-Accelerator 管理台，截图使用演示数据](docs/images/overview.png)
 
-- **Cloudflare IP优选**：集成CloudflareSpeedTest，自动定时优选全球最快Cloudflare IP，极大提升PT站点和GitHub等访问速度。
-- **PT Tracker批量管理**：支持批量添加、批量清空、批量导入、单个删除、状态切换等操作，Tracker管理极致高效。
-- **下载器一键导入**：支持qBittorrent、Transmission等主流下载器，自动导入Tracker列表并智能筛选Cloudflare站点。
-- **Hosts源多路合并**：内置多条GitHub/TMDB等Hosts源，自动合并、去重、优选，提升全局访问体验。
-- **Web可视化配置**：所有操作均可在现代化Web界面完成，支持定时任务、白名单、日志、配置等全方位管理。
-- **用户登录认证**：内置用户登录与鉴权机制，保障平台访问安全。
-- **多下载器实例支持**：支持同时连接和管理多个qBittorrent及Transmission下载器实例，集中控制更便捷。
-- **一键清空/重建**：支持一键清空所有Tracker、清空并重建hosts文件，彻底解决历史污染和遗留问题。
-- **日志与状态监控**：内置系统日志、任务进度、调度器状态等实时监控，方便排查和优化。
-- **极致兼容性**：支持Docker、原生Python环境，支持Linux/Windows/Mac，适配多种部署场景。
+[查看手机上的订阅管理页面](docs/images/mobile-sources.png) · 截图中的域名、地址、测速和任务记录均为演示数据。
 
----
+## 从原版 1.x 升级
 
-## 快速开始
+1. 记下原镜像的标签或镜像 ID，停止旧容器，保留原镜像。把原来的 `config` 目录和 NAS 的 `/etc/hosts` 分别复制一份到安全位置。
+2. 可以先用下方的预览配置，复制旧的 `config.yaml` 到 `preview/config/config.yaml`。预览与正式容器使用独立目录。只运行一个实例管理正式 Hosts。
+3. 正式升级时沿用原来的网络模式、`APP_PORT`、`TZ`、`/app/config`、`/app/logs` 和 `/etc/hosts` 挂载，只把镜像换成已准备好的 1.3.0。运行新容器前，确认正式配置目录里能看到原来的 `config.yaml`。
+4. **1.3.0 统一要求登录。** 已设置账号密码的用户继续使用原账号和密码。原先没有密码的用户，使用原用户名（默认 `admin`）和配置目录里 `initial-password.txt` 中的随机密码。首次登录后到“账户设置”修改，文件随即删除。
+5. 先检查“Tracker 管理”“下载器”和“Hosts 订阅”。需要 GitHub、TMDB 时点“仅更新订阅”。需要 PT 优选时点“全部更新”。在“Hosts 文件”核对生成结果。
 
-### 1. Docker一键部署
+首次转换前会在 `config/backups/before-1.3.0-*.bak` 保存原始 YAML。程序保留原来的 Tracker、下载器凭据、启用状态、自定义地址、空列表和定时设置。只对匹配旧版内置地址的条目更新预设。升级时订阅计划沿用原 Cloudflare 计划的开关和时间，此后可以分开设置。
 
-推荐使用Docker，简单高效：
+同一主机的多个 Tracker 端口在 Hosts 中共享一个域名。合并时优先保留显式停用。旧版示例 Tracker 自动停用。首次更新时，已安装的 GitHub 与 TMDB 记录按组分别过渡，最长沿用订阅缓存期。
 
-```bash
-docker run -d \
-  --name pt-accelerator \
-  --network host \
-  -v /etc/hosts:/etc/hosts \
-  -v /path/to/config:/app/config \
-  -v /path/to/logs:/app/logs \
-  -e TZ=Asia/Shanghai \
-  -e APP_PORT=23333 \
-  eternalcurse/pt-accelerator:latest
+**回到旧版本**时，先在“Hosts 文件”选择“恢复备份 → 首次启动时的管理区”，再停止 1.3.0。将升级前保存的整个配置目录挂回旧容器，或用 `before-1.3.0-*.bak` 的副本恢复原 `config.yaml`，再启动原镜像。系统管理区之外的记录会保留。
+
+## 准备镜像
+
+从源码构建时，在项目根目录执行以下命令。Docker 构建需要能访问基础镜像仓库、PyPI 和 GitHub Releases。
+
+```sh
+docker build -t pt-accelerator:1.3.0 .
+export PTA_IMAGE=pt-accelerator:1.3.0
 ```
 
-或使用`docker-compose.yml`：
+使用离线包时，按 NAS 的 CPU 架构选一个文件。`x86_64` 对应 `amd64`，`aarch64` 对应 `arm64`。以下示例使用 amd64，ARM 设备将两处 `amd64` 替换为 `arm64`。
 
-```yaml
-services:
-  pt-accelerator:
-    image: eternalcurse/pt-accelerator:latest
-    container_name: pt-accelerator
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      TZ: "${TZ:-Asia/Shanghai}"
-      APP_PORT: "${APP_PORT:-23333}"
-    volumes:
-      - /etc/hosts:/etc/hosts
-      - ./config:/app/config
-      - ./logs:/app/logs
+```sh
+docker load -i PT-Accelerator-1.3.0-linux-amd64.tar.gz
+export PTA_IMAGE=pt-accelerator-local:1.3.0-amd64
 ```
 
-如需自定义时区或端口，可复制 `.env.example` 为 `.env` 后修改对应变量。
+从 Docker Hub 部署时，确认版本标签已发布后使用 `eternalcurse/pt-accelerator:v1.3.0`。正式 Compose 兼容原来的 `latest`，可用环境变量或同目录的 `.env` 指定 `PTA_IMAGE` 来固定版本。若在 NAS 的容器管理器里操作，直接选择对应的本地镜像即可。
 
-创建上述`docker-compose.yml`文件后，在同一目录下运行：
+## 先试跑
 
-```bash
-docker-compose up -d
+[compose.preview.yml](compose.preview.yml) 使用桥接网络，将记录写入 `./preview/config/preview.hosts`。只挂载预览配置和预览日志，默认只在本机开放管理页面。
+
+```sh
+docker compose -f compose.preview.yml up -d
 ```
 
-### 2. 本地运行（开发/调试）
+打开 [本机预览页面](http://127.0.0.1:23334)，初始密码位于 `./preview/config/initial-password.txt`。若从另一台电脑访问 NAS，运行命令前将 `PTA_BIND_ADDRESS` 设为 NAS 的局域网 IP，再打开该 IP 的 23334 端口。可通过 `PTA_PREVIEW_PORT` 更换端口。
 
-```bash
-# 克隆仓库
-git clone https://github.com/eternalcurse/PT-Accelerator.git
-cd PT-Accelerator
+预览模式仍会执行已启用的定时任务、下载订阅并访问配置的下载器。使用预览网络时，下载器地址应填它在局域网内可达的地址。试跑结束后执行 `docker compose -f compose.preview.yml down`，预览数据仍在原目录。
 
-# 安装依赖
-pip install -r requirements.txt
+## 正式部署
 
-# 启动服务
-bash start.sh
-# 自定义端口启动
-APP_PORT=8080 bash start.sh
-# 或
-python -m uvicorn app.main:app --host 0.0.0.0 --port ${APP_PORT:-23333}
+在 Linux NAS 上使用 [docker-compose.yml](docker-compose.yml)。确保已选择目标镜像、当前目录正确、原有配置已备份，并允许程序写入挂载的 Hosts 文件。
+
+```sh
+docker compose up -d
 ```
----
 
-## Web界面入口
+管理台默认地址为 `http://NAS局域网IP:23333`。正式配置使用主机网络，建议通过防火墙仅让可信设备访问。使用反向代理时保留浏览器发来的 Host 和端口，建议启用 HTTPS。
 
-- 访问：http://your-ip:<端口号>
-- 首次访问或根据配置，可能需要进行用户登录。
-- 默认端口：`23333`。可以通过以下方式修改：
-  - **Docker/Docker Compose**:
-    - 在 `docker-compose.yml` 文件中，为 `pt-accelerator` 服务的 `environment` 部分添加或修改 `APP_PORT` 的值。例如:
-      ```yaml
-      services:
-        pt-accelerator:
-          # ... other settings ...
-          environment:
-            - TZ=Asia/Shanghai
-            - APP_PORT=8080 # 设置自定义端口
-      ```
-    - 或者，在 `docker-compose.yml` 同级目录下创建 `.env` 文件并写入 `APP_PORT=8080`，这会覆盖 `docker-compose.yml` 中的默认设置（如果存在）。
-  - **本地运行**: 启动前设置 `APP_PORT` 环境变量 (例如 `export APP_PORT=8080 && bash start.sh`)，或者直接修改 `start.sh` 脚本中的默认端口。
-- 支持多用户同时操作，所有配置实时生效
+| 用途 | 默认值或挂载 |
+| --- | --- |
+| 管理端口与时区 | `APP_PORT=23333`、`TZ=Asia/Shanghai` |
+| 配置、备份、运行状态 | `./config:/app/config` |
+| 轮转日志 | `./logs:/app/logs`，单文件约 2 MiB，另留 3 份 |
+| NAS 的 Hosts | `/etc/hosts:/etc/hosts`，单文件可写挂载 |
+| 初始化管理员 | 可选 `PTA_ADMIN_PASSWORD_FILE` 或 `PTA_ADMIN_PASSWORD`，仅用于尚无密码的配置，优先使用文件 |
+| 自建订阅 | 默认使用公网地址。内网订阅需要在容器环境里显式设置 `PTA_ALLOW_LAN_SOURCES=1`，并只添加可信 URL |
 
----
+`config` 和备份中包含连接下载器所需的凭据，请限制访问。长期使用一套配置，避免多个实例并行操作同一挂载。需要手工改 YAML 时先停容器，保存后再启动。
 
-## 主要功能模块
+**其他容器如何使用这些记录**　Docker 容器通常各自维护 Hosts。请在需要共享记录的下载器或媒体服务中单独配置只读挂载 `/etc/hosts:/etc/hosts:ro`，再核对该容器实际读取到的内容。希望把影响范围限制在几个容器时，也可以先创建一份独立的 Hosts 文件，让 PT-Accelerator 可写挂载这份文件，其他服务只读挂载同一份。
 
-### 1. 控制面板
-- 查看调度器状态、定时任务、快速运行IP优选与Hosts更新
-- 一键仅更新Hosts
-- 一键清空Hosts并重建（彻底清理历史污染）
-- 监控IP优选和Hosts更新任务进度
+## 设置与恢复
 
-### 2. Tracker管理
-- 批量添加、批量清空、单个删除、状态切换
-- 一键导入下载器Tracker（自动筛选Cloudflare站点）
-- 支持Cloudflare白名单管理
-- Tracker IP一键批量更新
-- 支持大量PT站点Tracker自动配置
+### GitHub 与 TMDB
 
-### 3. Hosts源管理
-- 支持多条外部Hosts源，自动合并、去重、优选
-- 支持添加、删除、启用/禁用Hosts源
-- 内置多个优质Hosts源（GitHub和TMDB加速）
-- 自动定时更新所有Hosts源
+- “Hosts 订阅”支持新增、编辑、测试、停用、删除和从预设填入。每个源可以有 5 个备用地址。测试只检查订阅，不改文件。修改地址或范围后使用新缓存。
+- 下载后按域名范围、地址类型与 HTTPS 证书筛选。GitHub 检查主站和原始文件域名，TMDB 检查接口与图片域名。主地址缺少关键结果时依次尝试备用地址。仍然部分可用时，保留通过验证的记录。
+- 同一域名每个地址族优先使用本次验证成功且延迟较低的地址。历史结果按各自的验证时间到期，默认 3 天，可设为 1 至 30 天。更新管理区时清理过期记录。停用或删除立即停止使用该源的缓存。
+- 自定义源使用 UTF-8 Hosts 文本，可指定允许的域名及子域名。每份最多 1 MiB、300 个域名，每个域名最多检查 6 个候选地址。只接收公网 IP，过滤 Docker 等镜像仓库域名。局域网服务、非 HTTPS 服务可使用“固定记录”。
 
-### 4. 下载器管理
-- 支持添加和管理**多个**qBittorrent、Transmission等主流下载器实例，每个实例均可独立配置。
-- 一键测试连接、保存配置、导入Tracker
-- 支持端口、用户名密码、HTTPS等完整配置
-- 自动验证连接有效性
+### 下载器与 Tracker
 
-### 5. 日志与监控
-- 实时查看系统日志、操作日志、任务进度
-- 支持刷新、自动滚动
-- 记录所有关键操作和错误信息
+在“下载器”添加并测试连接。qBittorrent 可用 WebUI 用户名和密码，支持 API Key 的版本也可直接填 Key，优先使用 Key。Transmission 默认 RPC 路径为 `/transmission/rpc`，自动协商新版和旧版 RPC。编辑凭据时留空保留原值，切换目标地址后需要重新填写或明确清除。
 
----
+导入只读取 HTTP、HTTPS Tracker 的域名，去重后检查 Cloudflare 归属。路径、端口和 passkey 不会作为 Tracker 写入配置。现有域名与停用选择保留，删除后的域名在之后导入时跳过。手动添加即可恢复。
 
-## 配置文件说明（config/config.yaml）
+程序向系统配置的 DNS 查询 A 和 AAAA 记录，避免用自己写入的 Hosts 判断归属。暂时无法确认时，已确认站点可沿用最多 3 天。确认已离开 Cloudflare 时保留配置并停止写入。仅对已确认使用 Cloudflare 的域名使用白名单，规则同时覆盖子域名。
 
-- `auth`：用户认证配置 (新增)
-  - `enable`：是否启用用户认证 (例如 `true` 或 `false`)
-  - `username`：登录用户名
-  - `password`：登录密码 (建议存储哈希后的密码，具体请参照您的实现方式)
+### 定时与测速
 
-- `cloudflare`：Cloudflare优选相关配置
-  - `enable`：是否启用Cloudflare IP优选
-  - `cron`：定时任务Cron表达式（默认每天0点）
-  - `ipv6`：是否启用IPv6测速
-  - `additional_args`：CloudflareST额外参数
-  - `notify`：是否开启通知
-  
-- `cloudflare_domains`：Cloudflare白名单域名列表（需要优化的域名）
+| 任务 | 新装默认计划 |
+| --- | --- |
+| Cloudflare IP 优选 | 每天 00:00，IPv4 延迟测试 |
+| Hosts 订阅 | 每 6 小时的第 15 分钟 |
+| 从下载器导入 | 默认关闭，可独立启用 |
 
-- `hosts_sources`：外部Hosts源列表
-  - `name`：源名称
-  - `url`：源URL地址
-  - `enable`：是否启用
+使用五段 Cron，顺序为分、时、日、月、星期。星期一为 0，星期日为 6，也可使用 `mon` 至 `sun`。定时和手动任务共用一个队列。曾运行过的任务在重启时会检查漏跑时间，合并补跑一次。
 
-- `torrent_clients`：下载器配置列表 (支持多个实例)
-  - 每个下载器实例为一个列表项，包含以下字段：
-    - `name`: (必填) 用户为此下载器实例设定的唯一名称 (例如 `qb-main`, `tr-backup`)
-    - `type`: (必填) 下载器类型，可选值为 `qbittorrent` 或 `transmission`
-    - `host`：下载器主机地址
-    - `port`：下载器端口
-    - `username`/`password`：登录凭据
-    - `use_https`：是否使用HTTPS (例如 `true` 或 `false`)
-    - `enable`：是否启用此下载器实例 (例如 `true` 或 `false`)
-  - 示例:
-    ```yaml
-    torrent_clients:
-      - name: qBittorrent主服务器
-        type: qbittorrent
-        host: localhost
-        port: 8080
-        username: admin
-        password: adminadmin
-        use_https: false
-        enable: true
-      - name: Transmission备用
-        type: transmission
-        host: 192.168.1.100
-        port: 9091
-        username: 
-        password: 
-        use_https: false
-        enable: true
-    ```
+IPv4、IPv6 可单独启用或同时启用，选择也适用于订阅。两个地址族各自运行测速并保存结果。默认关闭下载测速。设置 `-dn`、`-dt` 或 `-sl` 会启用下载测速，`-dd` 可强制关闭。额外参数示例为 `-n 200 -dn 1 -tl 150 -sl 10 -p 0`。完整支持项见“定时与测速”页面。自定义网段文件可放在 `config/cfst/ip.txt` 和 `config/cfst/ipv6.txt`，每行一个 Cloudflare CIDR。可通过 `CFST_BIN` 指定本地可执行程序。
 
-- `trackers`：PT站点Tracker列表
-  - `name`：Tracker名称
-  - `domain`：Tracker域名
-  - `ip`：优选的IP地址
-  - `enable`：是否启用
+### 固定记录、备份和密码
 
-**所有配置均可通过Web界面实时修改，无需手动编辑。**
+“Hosts 文件 → 固定记录”每行接受一个 IP 和一个域名，行首加 `#` 暂停该条。同一域名可保留一条 IPv4 和一条 IPv6。写入顺序为系统已有记录、固定记录、Tracker、订阅，前者优先。
 
----
+工具只管理 `# == PT-Accelerator START ==` 和 `# == PT-Accelerator END ==` 之间的内容。在配置目录的 `backups` 下保留首次快照与最近 5 份自动备份。支持“恢复备份”和“移除管理区并暂停”。恢复只涉及本项目管理区，保留其他应用之后添加的内容。确认后点击“恢复写入”重新生成管理区。
 
-## CloudflareSpeedTest说明
+若忘记管理密码，停止容器，另存一份 `config.yaml`，将 `auth` 下的 `password_hash` 内容改为 `''`，保留其他设置，再启动容器。程序会更新会话密钥，并按上面的初始化规则生成或读取新密码。
 
-- 已内置CloudflareST二进制和测速脚本，自动调用，无需手动操作
-- 相关参数和测速数据文件（ip.txt/ipv6.txt）可在`CloudflareST_linux_amd64`目录下自定义
-- 自动筛选延迟低、速度快的优质CF节点IP
-- 支持IPv4/IPv6双协议测速
-- 参考：https://github.com/XIU2/CloudflareSpeedTest
+## 参考与许可
 
----
+感谢 [KoWming/PT-Accelerator](https://github.com/KoWming/PT-Accelerator) 和 [Aeolus2025/PT-Accelerator](https://github.com/Aeolus2025/PT-Accelerator) 提供的维护思路。订阅预设包括 [ineo6/hosts](https://gitlab.com/ineo6/hosts)、[GitHub520](https://github.com/521xueweihan/GitHub520)、[CheckTMDB](https://github.com/cnwikee/CheckTMDB) 和 [hosts_check](https://github.com/ChenXinBest/hosts_check)。
 
-## 常见问题
-
-- **Q: 为什么要挂载/etc/hosts？**  
-  A: 程序会自动优化和重写系统hosts文件，提升全局访问速度，必须有写入权限。
-
-- **Q: 如何彻底清空tracker或hosts？**  
-  A: Web界面提供"一键清空所有tracker""清空hosts并重建"按钮，安全高效。
-
-- **Q: 支持哪些PT站点？**  
-  A: 支持所有基于Cloudflare的PT站点，非Cloudflare站点会自动过滤。
-
-- **Q: 日志和配置如何持久化？**  
-  A: 建议挂载`/app/config`和`/app/logs`到本地目录，防止容器重启丢失数据。
-
-- **Q: 如果系统使用了代理，会影响IP测速吗？**  
-  A: 会影响。建议在测速时临时关闭系统代理，确保获得准确的测速结果。
-
-- **Q: 项目如何更新？**  
-  A: 使用Docker部署的用户可以通过`docker pull eternalcurse/pt-accelerator:latest`拉取最新镜像，再重新创建容器。
-
-- **Q: 如何让Docker容器化的下载器（如qBittorrent）使用优化后的hosts？**  
-  A: 在下载器的Docker配置中，添加挂载`/etc/hosts:/etc/hosts:ro`（只读模式），示例：
-  ```yaml
-  services:
-    qbittorrent:
-      image: linuxserver/qbittorrent
-      # ... 其他配置 ...
-      volumes:
-        - /etc/hosts:/etc/hosts:ro  # 挂载hosts文件为只读
-        - ./config:/config
-        - ./downloads:/downloads
-  ```
-  注意：无论使用什么网络模式（host、bridge等），都需要显式挂载hosts文件，容器不会自动使用宿主机的hosts文件。当PT-Accelerator更新宿主机hosts文件时，容器内的hosts文件也会自动同步更新。
-
----
-
-## 依赖与环境
-
-- Python 3.9+
-- FastAPI、Uvicorn、APScheduler、requests、jinja2
-- python-hosts、transmission-rpc、dnspython等（详见requirements.txt）
-- CloudflareST（已内置二进制，支持Linux平台）
-
----
-
-## 参考项目
-
-- [CloudflareSpeedTest](https://github.com/XIU2/CloudflareSpeedTest) - 优质Cloudflare IP测速工具
-- [GitHub Hosts](https://gitlab.com/ineo6/hosts) - 优质GitHub加速hosts源
-
----
-
-## 许可证
-
-MIT License
-
----
-
-如有问题、建议或需求，欢迎在GitHub Issue区反馈！ 
+本项目代码沿用 MIT License。镜像调用独立的 [CloudflareSpeedTest](https://github.com/XIU2/CloudflareSpeedTest) 程序，其版本、源码和许可证见 [第三方说明](third_party/README.md)。

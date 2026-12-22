@@ -1,0 +1,25 @@
+# Include files, never entire directories. In particular, exclude local pyc and NAS data.
+**
+!requirements.txt
+!start.sh
+!app/*.py
+!app/api/*.py
+!app/services/*.py
+!app/static/__init__.py
+!app/static/js/*.js
+!app/static/*.css
+!app/static/*.svg
+!app/templates/__init__.py
+!app/templates/*.html
+!CloudflareST_linux_amd64/ip.txt
+!CloudflareST_linux_amd64/ipv6.txt
+!third_party/CFST-LICENSE.txt
+!third_party/README.md
+!tools/install.py
+!offline/README.md
+!offline/amd64/*.whl
+!offline/arm64/*.whl
+!offline/cfst_linux_amd64.tar.gz
+!offline/cfst_linux_arm64.tar.gz
+**/__pycache__/**
+**/*.pyc

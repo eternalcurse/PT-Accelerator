@@ -1,0 +1,140 @@
+annotated-doc==0.0.7
+    # via
+    #   -c requirements.txt
+    #   fastapi
+annotated-types==0.8.0
+    # via
+    #   -c requirements.txt
+    #   pydantic
+anyio==4.16.0
+    # via
+    #   -c requirements.txt
+    #   fastapi
+    #   httpx2
+    #   starlette
+apscheduler==3.11.4
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+bcrypt==5.1.0
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+certifi==2026.11.20
+    # via
+    #   -c requirements.txt
+    #   requests
+charset-normalizer==3.5.3
+    # via
+    #   -c requirements.txt
+    #   requests
+click==8.5.1
+    # via
+    #   -c requirements.txt
+    #   uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via pytest
+dnspython==2.9.2
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+fastapi==0.168.4
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+h11==0.16.0
+    # via
+    #   -c requirements.txt
+    #   httpcore2
+    #   uvicorn
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
+httpx2==2.18.1
+    # via -r requirements-dev.in
+httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
+    # via httpx2
+idna==3.22
+    # via
+    #   -c requirements.txt
+    #   anyio
+    #   httpx2
+    #   requests
+iniconfig==2.3.1
+    # via pytest
+itsdangerous==2.2.0
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+opentelemetry-api==1.46.2
+    # via
+    #   -c requirements.txt
+    #   fastapi
+packaging==26.4
+    # via pytest
+pluggy==1.7.0
+    # via pytest
+pydantic==2.14.4
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+    #   fastapi
+pydantic-core==2.50.5
+    # via
+    #   -c requirements.txt
+    #   pydantic
+pygments==2.21.0
+    # via pytest
+pytest==9.2.0
+    # via -r requirements-dev.in
+pyyaml==6.0.5
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+requests==2.34.2
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+ruff==0.17.8
+    # via -r requirements-dev.in
+starlette==1.11.2
+    # via
+    #   -c requirements.txt
+    #   fastapi
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   -c requirements.txt
+    #   anyio
+    #   fastapi
+    #   httpx2
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   -c requirements.txt
+    #   fastapi
+    #   pydantic
+tzdata==2026.6
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+    #   tzlocal
+tzlocal==5.4.5
+    # via
+    #   -c requirements.txt
+    #   apscheduler
+urllib3==2.8.1
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+    #   requests
+uvicorn==0.58.0
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in

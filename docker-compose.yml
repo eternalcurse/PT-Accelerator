@@ -1,6 +1,6 @@
 services:
   pt-accelerator:
-    image: eternalcurse/pt-accelerator:latest
+    image: "${PTA_IMAGE:-eternalcurse/pt-accelerator:latest}"
     container_name: pt-accelerator
     restart: unless-stopped
     network_mode: host
@@ -11,3 +11,6 @@ services:
       - /etc/hosts:/etc/hosts
       - ./config:/app/config
       - ./logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s

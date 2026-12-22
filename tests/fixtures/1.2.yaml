@@ -1,0 +1,58 @@
+cloudflare:
+  enable: true
+  cron: 0 0 * * *
+  ipv6: false
+  additional_args: ''
+  notify: true
+trackers:
+- name: 示例Tracker
+  domain: tracker.example.com
+  enable: true
+  ip: 104.16.91.215
+hosts_sources:
+- name: GitHub（Gitlab源）
+  url: https://gitlab.com/ineo6/hosts/-/raw/master/next-hosts
+  enable: true
+- name: GitHub（Gitee源）
+  url: https://gitee.com/godfather1103/github-hosts/raw/master/hosts
+  enable: true
+- name: TMDB（Gitee源）
+  url: https://gitee.com/nirvanaalex/hosts/raw/master/hosts
+  enable: true
+- name: TMDB（GitHub源1）
+  url: https://ghfast.top/https://raw.githubusercontent.com/cnwikee/CheckTMDB/refs/heads/main/Tmdb_host_ipv4
+  enable: true
+- name: TMDB（GitHub源2）
+  url: https://ghfast.top/https://raw.githubusercontent.com/ChenXinBest/hosts_check/refs/heads/master/hosts.txt
+  enable: true
+- name: GitHub&TMDB（GitHub源3）
+  url: https://ghfast.top/https://raw.githubusercontent.com/kekylin/hosts/main/hosts
+  enable: true
+- name: GitHub520
+  url: https://ghfast.top/https://raw.githubusercontent.com/521xueweihan/GitHub520/refs/heads/main/hosts
+  enable: true
+torrent_clients:
+- id: qb_default
+  name: qBittorrent 默认
+  type: qbittorrent
+  host: localhost
+  port: 8080
+  username: ''
+  password: ''
+  use_https: false
+  enable: false
+- id: tr_default
+  name: Transmission 默认
+  type: transmission
+  host: localhost
+  port: 9091
+  username: ''
+  password: ''
+  use_https: false
+  path: /transmission/rpc
+  enable: false
+auth:
+  enable: false
+  username: admin
+  password_hash: ''
+  secret_key: ''

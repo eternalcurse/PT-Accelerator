@@ -104,8 +104,20 @@ venv.bak/
 .mypy_cache/
 
 # Project specific
+preview/
 logs/
-config/*.yaml
+config/
+offline/*
+!offline/README.md
+cache/
+nowip_hosts.txt
+result_hosts.txt
+.ruff_cache/
+*.tar
+*.tar.gz
+*.zip
+node_modules/
+test-results/
 *.csv
 .DS_Store
-.idea/ 
+.idea/

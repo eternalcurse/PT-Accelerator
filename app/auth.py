@@ -1,112 +1,127 @@
-from fastapi import Request, HTTPException, status
-from passlib.context import CryptContext
-from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadTimeSignature
-import os
-import yaml
-import logging
-from typing import Optional
-from app.models import User
+"""Single administrator. Passwords and signing keys never enter page templates or logs."""
 
-# 配置日志
-logger = logging.getLogger(__name__)
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
 
-# 密码处理上下文
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+import bcrypt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from itsdangerous import BadData, URLSafeTimedSerializer
 
-# Session 签名器
-session_serializer = None
+from app.models import ChangePassword, Login
 
-# 配置路径
-CONFIG_PATH = "config/config.yaml"
+COOKIE = "pta_session"
+AGE = 7 * 24 * 3600
+router = APIRouter()
 
-def init_session_serializer(secret_key: str):
-    """初始化session签名器"""
-    global session_serializer
-    session_serializer = URLSafeTimedSerializer(secret_key)
 
-def verify_password(plain_password, hashed_password):
-    """验证密码"""
-    return pwd_context.verify(plain_password, hashed_password)
+def serializer(auth):
+    return URLSafeTimedSerializer(auth["secret_key"], salt="pta-web-1.3")
 
-def get_password_hash(password):
-    """生成密码哈希"""
-    return pwd_context.hash(password)
 
-async def get_current_user(request: Request) -> Optional[User]:
-    """获取当前登录用户"""
-    # 加载当前配置以检查认证是否启用
-    config = load_current_config()
-    
-    # 如果未启用认证，返回游客用户
-    if not config.get("auth", {}).get("enable", False):
-        return User(username="guest", is_authenticated=False)
-    
-    # 检查session中的用户信息
-    user_data = request.session.get("user")
-    if not user_data:
-        return None
-    
+def authenticated(request: Request):
+    cookie = request.cookies.get(COOKIE)
+    if not cookie:
+        return False
+    auth = request.app.state.store.read()["auth"]
     try:
-        # 验证session token  
-        if session_serializer and user_data.get("token"):
-            username = session_serializer.loads(user_data.get("token", ""), max_age=3600*24*7)  # 7天有效期
-            if username == user_data.get("username"):
-                return User(username=username, is_authenticated=True)
-        elif user_data.get("username"):
-            # 向后兼容没有token的旧session格式
-            return User(username=user_data.get("username"), is_authenticated=True)
-    except (SignatureExpired, BadTimeSignature):
-        # Token过期或无效，清除session
-        request.session.pop("user", None)
-        return None
-    
-    return None
+        return serializer(auth).loads(cookie, max_age=AGE) == auth["username"]
+    except BadData:
+        return False
 
-def load_current_config():
-    """加载当前配置文件"""
-    if os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-                config = yaml.safe_load(f) or {}
-                # 确保配置中有auth部分
-                if "auth" not in config:
-                    config["auth"] = {}
-                return config
-        except Exception as e:
-            logger.error(f"加载配置文件失败: {e}")
-            return {"auth": {}}
-    return {"auth": {}}
 
-def create_user_session(username: str) -> dict:
-    """创建用户session数据"""
-    if session_serializer:
-        token = session_serializer.dumps(username)
-        return {
-            "username": username,
-            "token": token
+def require_login(request: Request):
+    if not authenticated(request):
+        raise HTTPException(status_code=401, detail="请先登录")
+
+
+def set_cookie(request, response, auth):
+    response.set_cookie(
+        COOKIE,
+        serializer(auth).dumps(auth["username"]),
+        max_age=AGE,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
+        path="/",
+    )
+
+
+def verify(password, auth):
+    try:
+        # Existing passlib/bcrypt hashes use the first 72 bytes.
+        return bcrypt.checkpw(password.encode()[:72], auth["password_hash"].encode())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+class LoginAttempts:
+    def __init__(self):
+        self.by_ip = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def check(self, host):
+        with self.lock:
+            now = time.monotonic()
+            if len(self.by_ip) > 512:
+                self.by_ip = defaultdict(
+                    deque, {ip: q for ip, q in self.by_ip.items() if q and now - q[-1] < 60}
+                )
+            queue = self.by_ip[host]
+            while queue and now - queue[0] >= 60:
+                queue.popleft()
+            if len(queue) >= 8:
+                raise HTTPException(status_code=429, detail="登录尝试过多，请稍后重试")
+            queue.append(now)
+
+    def clear(self, host):
+        with self.lock:
+            self.by_ip.pop(host, None)
+
+
+@router.post("/api/login")
+def login(data: Login, request: Request, response: Response):
+    host = request.client.host if request.client else "local"
+    attempts = request.app.state.attempts
+    attempts.check(host)
+    auth = request.app.state.store.read()["auth"]
+    if not verify(data.password, auth) or data.username != auth["username"]:
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    attempts.clear(host)
+    set_cookie(request, response, auth)
+    return {"message": "登录成功"}
+
+
+@router.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie(COOKIE, path="/")
+    return {"message": "已退出"}
+
+
+@router.post("/api/auth/config", dependencies=[Depends(require_login)])
+def update_auth(data: ChangePassword, request: Request, response: Response):
+    store = request.app.state.store
+    old = store.read()["auth"]
+    if not verify(data.current_password, old):
+        raise HTTPException(status_code=403, detail="当前密码不正确")
+    if not data.username.strip() or len(data.new_password.encode()) > 72:
+        raise HTTPException(status_code=400, detail="用户名不能为空，密码最多 72 个 UTF-8 字节")
+    hashed = bcrypt.hashpw(data.new_password.encode(), bcrypt.gensalt()).decode()
+
+    def save(config):
+        if config["auth"] != old:
+            raise HTTPException(status_code=409, detail="账户已修改，请重新登录")
+        config["auth"] = {
+            "enable": True,
+            "username": data.username.strip(),
+            "password_hash": hashed,
+            "secret_key": secrets.token_hex(32),
         }
-    return {"username": username}
+        return config["auth"].copy()
 
-def reload_global_config():
-    """重新加载全局配置，确保认证配置更改能立即生效"""
-    try:
-        # 动态导入以避免循环导入
-        import importlib
-        import app.main
-        
-        # 重新加载当前配置
-        new_config = load_current_config()
-        
-        # 更新全局配置
-        app.main.config.clear()
-        app.main.config.update(new_config)
-        
-        # 如果secret_key发生变化，重新初始化session序列化器
-        if new_config.get("auth", {}).get("secret_key"):
-            init_session_serializer(new_config["auth"]["secret_key"])
-            
-        logger.info("全局配置已重新加载，认证配置变更立即生效")
-        return True
-    except Exception as e:
-        logger.error(f"重新加载全局配置失败: {e}")
-        return False 
+    auth = store.update(save)
+    set_cookie(request, response, auth)
+    if old.get("initial"):
+        (store.folder / "initial-password.txt").unlink(missing_ok=True)
+    return {"message": "账户已更新，其他设备需要重新登录"}
