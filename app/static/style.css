@@ -507,11 +507,6 @@ button.running > .icon path {
   display: block;
   flex-shrink: 0;
 }
-[data-theme="dark"] .brand img,
-.login-art .brand img {
-  box-shadow: 0 0 0 1px #73ffe139;
-  border-radius: 30%;
-}
 #menu,
 #drawer-close {
   display: none;
@@ -1546,10 +1541,10 @@ body:has(dialog[open]) {
 .login-stack {
   height: auto;
   position: absolute;
-  width: 157%;
+  width: 141%;
   left: 50%;
   top: 50%;
-  transform: translate(-59%, -49%);
+  transform: translate(-62%, -49%);
   z-index: -1;
   mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
 }
@@ -2161,7 +2156,7 @@ textarea {
     gap: 8px;
   }
   .hero-art {
-    right: -30px;
+    right: -13px;
   }
   .metric {
     padding-inline: 20px;
@@ -2293,7 +2288,7 @@ textarea {
     margin-left: 0;
   }
   .hero-art {
-    right: -48px;
+    right: -16px;
   }
   .form-layout {
     grid-template-columns: 1fr;
@@ -2371,8 +2366,9 @@ textarea {
     padding-inline: 25px;
   }
   .hero-art {
-    right: -73px;
-    height: 97%;
+    right: -18px;
+    height: 103%;
+    mask-image: linear-gradient(to right, transparent 26%, #000 45%);
   }
   .hero {
     min-height: 202px;
@@ -2478,7 +2474,7 @@ textarea {
     height: 108%;
     transform: translateY(-50%);
     left: auto;
-    right: -35px;
+    right: -6px;
     mask-image: linear-gradient(to right, transparent, #000 34%);
   }
   .sign-in {
@@ -2696,10 +2692,14 @@ textarea {
     display: block;
   }
   .hero-art {
-    height: 162px;
-    top: 0;
-    right: -53px;
+    height: min(32vw, 162px);
+    top: clamp(0px, 42px - 7.5vw, 14px);
+    right: -5px;
     transform: none;
+    mask-image:
+      linear-gradient(to right, transparent 32%, #000 45%),
+      linear-gradient(to bottom, transparent, #000 14%, #000 81%, transparent);
+    mask-composite: intersect;
   }
   .hero-copy {
     width: 100%;
@@ -2717,11 +2717,11 @@ textarea {
     font-size: 24px;
     line-height: 1.36;
     margin: 10px 0 6px;
-    max-width: 68%;
+    max-width: 53%;
     letter-spacing: -0.5px;
   }
   .hero p {
-    max-width: 63%;
+    max-width: 50%;
     font-size: 12px;
     line-height: 1.6;
   }
@@ -3007,12 +3007,6 @@ textarea {
   }
 }
 @media (max-width: 480px) {
-  .hero-art {
-    height: 147px;
-    right: -53px;
-    top: 0;
-    mask-image: linear-gradient(to right, transparent 8%, #000 35%, #000 95%);
-  }
   .metric {
     padding-left: 16px;
     padding-right: 8px;
@@ -3028,19 +3022,11 @@ textarea {
   .hero h2 {
     font-size: 23px;
   }
-  .hero p {
-    max-width: 65%;
-  }
 }
 @media (max-width: 400px) {
   .plan small {
     margin-left: 0;
     font-size: 11px;
-  }
-  .hero-art {
-    height: 127px;
-    top: 9px;
-    right: -51px;
   }
   .hero-copy {
     padding: 20px 17px 17px;
@@ -3089,11 +3075,6 @@ textarea {
   .hero-copy {
     padding-inline: 14px;
   }
-  .hero-art {
-    height: 111px;
-    right: -49px;
-    top: 13px;
-  }
   .hero h2 {
     font-size: 21px;
   }
@@ -3128,7 +3109,6 @@ textarea {
   }
   .login-stack {
     height: 92%;
-    right: -34px;
   }
   .login-art .brand {
     font-size: 15px;

@@ -92,8 +92,21 @@ const ready = new Promise((resolve, reject) => {
     await shot("login");
     const theme = page.locator("[data-theme-switch]");
     const currentTheme = () => page.locator("html").getAttribute("data-theme");
+    const checkBrand = async (dark, login = false) => {
+      const mark = "/static/mark" + (dark ? "-dark" : "") + ".svg";
+      assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), mark);
+      assert.equal(await page.locator(".brand img").getAttribute("src"), login ? "/static/mark-dark.svg" : mark);
+      await page.waitForFunction(() =>
+        [".brand img", ".hero-art, .login-stack"].every((selector) => {
+          const img = document.querySelector(selector);
+          return img?.complete && img.naturalWidth > 0;
+        }),
+      );
+    };
+    await checkBrand(false, true);
     await page.emulateMedia({ colorScheme: "dark" });
     await page.waitForSelector('html[data-theme="dark"]');
+    await checkBrand(true, true);
     await theme.click();
     assert.equal(await currentTheme(), "light");
     await page.locator("#password-toggle").click();
@@ -105,6 +118,7 @@ const ready = new Promise((resolve, reject) => {
     await page.waitForSelector(".stats");
     assert.equal(await currentTheme(), "light");
     assert.match(await page.locator("#activity").innerText(), /准备就绪/);
+    await checkBrand(false);
     await shot("fresh");
     await navigate("clients");
     await click("client-edit");
@@ -201,6 +215,7 @@ const ready = new Promise((resolve, reject) => {
     await page.reload();
     await page.waitForSelector(".history");
     assert.equal(await currentTheme(), "dark");
+    await checkBrand(true);
     await shot("dark");
     await page.locator(".task-row summary").first().click();
     assert(await page.locator(".task-row[open] p").first().isVisible());

@@ -32,7 +32,7 @@ assert health.json()=={"ok":True,"version":__version__}
 assert not list(Path("/app/app").rglob("*.pyc")), "Local bytecode must not ship"
 assert not Path("/app/.env").exists() and not Path("/app/tests").exists()
 assert session.get(root+"/api/config",timeout=10).status_code==401
-for name in ("js/main.js", "js/dashboard.js", "js/theme.js", "style.css", "mark.svg", "stack.svg"):
+for name in ("js/main.js", "js/dashboard.js", "js/theme.js", "style.css", "mark.svg", "mark-dark.svg", "stack.svg"):
     asset=session.get(root+"/static/"+name,timeout=10)
     assert asset.ok and asset.content and "text/html" not in asset.headers["Content-Type"], name
 def call(method,path,data=None):

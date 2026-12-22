@@ -12,6 +12,10 @@
     const dark = choice === "dark" || (choice !== "light" && scheme.matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     document.querySelector('meta[name="theme-color"]').content = dark ? "#0d1520" : "#f4f6fa";
+    const mark = dark ? "/static/mark-dark.svg" : "/static/mark.svg";
+    document.querySelector('link[rel="icon"]').href = mark;
+    const logo = document.querySelector("#sidebar .brand img");
+    if (logo) logo.src = mark;
     for (const el of document.querySelectorAll("[data-theme-switch]")) {
       el.title = dark ? "切换到浅色模式" : "切换到深色模式";
       el.setAttribute("aria-label", el.title);
