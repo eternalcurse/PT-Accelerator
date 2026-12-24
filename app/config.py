@@ -22,7 +22,11 @@ CHECK = RAW + "ChenXinBest/hosts_check/refs/heads/master/hosts.txt"
 BOTH = RAW + "kekylin/hosts/main/hosts"
 GH520 = RAW + "521xueweihan/GitHub520/refs/heads/main/hosts"
 HELLO = "https://raw.hellogithub.com/hosts"
-CDN = "https://cdn.jsdelivr.net/gh/cnwikee/CheckTMDB@main/Tmdb_host_ipv4"
+JSDELIVR = "https://cdn.jsdelivr.net/gh/"
+CDN = JSDELIVR + "cnwikee/CheckTMDB@main/Tmdb_host_ipv4"
+CHECK_CDN = JSDELIVR + "ChenXinBest/hosts_check@master/hosts.txt"
+BOTH_CDN = JSDELIVR + "kekylin/hosts@main/hosts"
+GH520_CDN = JSDELIVR + "521xueweihan/GitHub520@main/hosts"
 GITLAB = "https://gitlab.com/ineo6/hosts/-/raw/master/next-hosts"
 GITEE = "https://gitee.com/godfather1103/github-hosts/raw/master/hosts"
 BUILTINS = {
@@ -30,9 +34,9 @@ BUILTINS = {
     "gitee": ("GitHub · Gitee", "github", GITEE, []),
     "tmdb-cdn": ("TMDB · CDN", "tmdb", CDN, [TMDB]),
     "tmdb": ("TMDB · CheckTMDB", "tmdb", TMDB, [CDN]),
-    "hosts-check": ("TMDB · hosts_check", "tmdb", CHECK, []),
-    "kekylin": ("GitHub + TMDB · kekylin", "both", BOTH, []),
-    "github520": ("GitHub · GitHub520", "github", HELLO, [GH520]),
+    "hosts-check": ("TMDB · hosts_check", "tmdb", CHECK, [CHECK_CDN]),
+    "kekylin": ("GitHub + TMDB · kekylin", "both", BOTH, [BOTH_CDN]),
+    "github520": ("GitHub · GitHub520", "github", HELLO, [GH520, GH520_CDN]),
 }
 LEGACY = {
     GITLAB: "ineo6",

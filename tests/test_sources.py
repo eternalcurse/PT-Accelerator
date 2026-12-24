@@ -101,6 +101,40 @@ def test_all_unreachable_and_url_change(tmp_path):
     assert service.collect(cfg)[1]["ineo6"]["status"] == "pending"
 
 
+@pytest.mark.parametrize(
+    ("key", "path", "required"),
+    [
+        ("github520", "521xueweihan/GitHub520@main/hosts", 2),
+        ("hosts-check", "ChenXinBest/hosts_check@master/hosts.txt", 2),
+        ("kekylin", "kekylin/hosts@main/hosts", 4),
+    ],
+)
+def test_independent_delivery_when_raw_is_unreachable(tmp_path, key, path, required):
+    source = builtin(key)
+    cdn = "https://cdn.jsdelivr.net/gh/" + path
+    attempts = []
+    body = (
+        b"140.82.112.4 github.com\n185.199.110.133 raw.githubusercontent.com\n"
+        b"104.16.1.1 api.themoviedb.org\n104.16.1.2 image.tmdb.org\n"
+    )
+
+    def fetch(url):
+        attempts.append(url)
+        if url != cdn:
+            raise SourceError("connection failed")
+        return body
+
+    service = SourceService(tmp_path, fetch=fetch, probe=lambda name, ip: 8)
+    result = service.test(source)
+    assert result["success"] and not result["partial"] and result["count"] == required
+    assert attempts == [source["url"], *source["mirrors"]] and attempts[-1] == cdn
+    assert result["endpoint"] == len(attempts) - 1
+    # An operator can remove the CDN in the UI. Never add it behind their back.
+    source["mirrors"].remove(cdn)
+    attempts.clear()
+    assert not service.test(source)["success"] and cdn not in attempts
+
+
 def test_missing_required_tls_retries_mirror_and_retains_cache(tmp_path):
     item = builtin("github520")
     cfg = {

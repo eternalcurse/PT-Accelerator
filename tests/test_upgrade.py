@@ -26,6 +26,9 @@ def test_upgrade_and_restart(tmp_path, version, sources, clients):
     assert [p.read_bytes() for p in first.backups.glob("before-*.bak")] == [raw]
     view = public_config(second.read())
     assert len(view["hosts_sources"]) == sources
+    by_id = {row["id"]: row for row in view["hosts_sources"]}
+    for key in {"hosts-check", "kekylin"} | ({"github520"} if version == "1.2" else set()):
+        assert by_id[key]["mirrors"][-1].startswith("https://cdn.jsdelivr.net/gh/")
     assert len(view["torrent_clients"]) == clients
     assert "password_hash" not in str(view)
     assert not view["trackers"][0]["enable"]
