@@ -66,6 +66,8 @@ docker buildx build --platform linux/amd64 --load -t pta-check:amd64 .
 
 工作流见 [release.yml](../.github/workflows/release.yml)。PR 及推送至 `main`、`release/**` 的提交会执行 Python 测试、浏览器测试和原生双架构容器验证。这些事件不会登录 Docker Hub。
 
-如需发布镜像，在仓库的 Actions Secrets 配置 `DOCKERHUB_USERNAME` 和仅用于发版的 `DOCKERHUB_TOKEN`。将 `app/__init__.py` 和 `Dockerfile` 的版本保持一致，在确认发布的提交上创建并推送同名稳定标签，例如 `v1.3.0`。只有符合 `v主版本.次版本.修订号` 且与代码版本匹配的标签推送，才会在全部测试通过后使用已验证的两个镜像生成版本标签和 `latest`。
+将 `app/__init__.py` 和 `Dockerfile` 的版本保持一致，在确认发布的提交上创建并推送同名稳定标签，例如 `v1.3.0`。符合 `v主版本.次版本.修订号` 且与代码版本匹配的标签通过测试后，工作流会保留两个架构的镜像归档一天。
+
+默认由维护者在本机发布。将两个已验证的镜像分别推到对应的架构标签，合并为版本标签，核对平台列表后再更新 `latest`。如需由工作流自动完成，在仓库的 Actions Secrets 同时配置 `DOCKERHUB_USERNAME` 和仅用于发版的 `DOCKERHUB_TOKEN`。工作流只在两者都已配置时登录 Docker Hub 并推送镜像。
 
 不要把真实的 `config`、`logs`、`.env`、下载器地址、个人订阅或登录凭据加入源码和构建上下文。
